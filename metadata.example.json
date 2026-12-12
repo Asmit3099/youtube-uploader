@@ -1,0 +1,13 @@
+{
+  "title": "My Awesome Video Title",
+  "description": "Put the full description here.\n\nOr delete this line and put a description.txt file in the folder instead.\n\n#shorts #tutorial",
+  "tags": ["tutorial", "how to", "my channel"],
+  "category": "education",
+  "privacy": "public",
+  "publish_at": "",
+  "playlist": "My Tutorials",
+  "made_for_kids": false,
+  "notify_subscribers": true,
+  "language": "en",
+  "contains_synthetic_media": false
+}
