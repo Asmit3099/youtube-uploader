@@ -38,6 +38,10 @@ should list **youtube-uploader**.
 In any chat: *"Upload the video in my youtube-uploader videos folder called episode-5, public."*
 or, after making a video in a chat: *"Upload this to YouTube, title …, schedule Friday 6 pm."*
 
+## Instagram
+The same server can post Reels to Instagram (`instagram_account`, `instagram_check`,
+`instagram_post`). Connect your account once first: see INSTAGRAM_SETUP.md.
+
 Notes
 - Login: `token.json` from your earlier runs is reused, so no browser login is needed.
 - Videos Claude makes in a chat are saved to `D:\Desktop\Projects\youtube-uploader\videos\inbox`.
