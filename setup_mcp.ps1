@@ -31,6 +31,14 @@ if ($ConfigDir) {
   # process this can be the SAME file as the one above, so every step below allows for that.
   Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Packages') -Directory -Filter 'Claude_*' -ErrorAction SilentlyContinue |
     ForEach-Object { $p = Join-Path $_.FullName 'LocalCache\Roaming\Claude'; if (Test-Path $p) { $dirs += $p } }
+  # Newer app versions keep the config they actually read in %LOCALAPPDATA%\Claude-Data\<install id>
+  Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Claude-Data') -Directory -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path (Join-Path $_.FullName 'claude_desktop_config.json') } |
+    ForEach-Object { $dirs += $_.FullName }
+  if (Get-Process -Name 'Claude' -ErrorAction SilentlyContinue) {
+    Write-Host "  WARNING: Claude is running and may overwrite this change when it quits." -ForegroundColor Yellow
+    Write-Host "  For a reliable result: quit Claude from the tray icon, then run this again." -ForegroundColor Yellow
+  }
 }
 $seen = @{}
 $dirs = @($dirs | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') } |

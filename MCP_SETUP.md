@@ -26,9 +26,13 @@ Claude desktop app → **Settings → Developer → Edit Config**. This opens
 }
 ```
 
+Newer app versions read `%LOCALAPPDATA%\Claude-Data\<install id>\claude_desktop_config.json`
+instead. Easiest: quit Claude, double-click `setup_mcp.bat` (it updates every location), reopen.
+
 ## 3. Restart the desktop app fully
 Quit it from the system tray (not just close the window), then reopen.
-Settings → Developer should show **youtube-uploader: running**.
+Settings → Developer (older versions) or Settings → Plugins → Connectors (newer versions)
+should list **youtube-uploader**.
 
 ## 4. Use it
 In any chat: *"Upload the video in my youtube-uploader videos folder called episode-5, public."*
