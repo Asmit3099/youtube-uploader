@@ -1,7 +1,8 @@
 # Social Uploader
 
-Upload videos to **YouTube** and **Instagram Reels**, for any number of accounts on each platform,
-from one place: a double-click menu, a command line, or any Claude chat (MCP server).
+Publish to **YouTube** (videos, Shorts) and **Instagram** (Reels, photo posts, carousels, stories),
+for any number of accounts on each platform, from one place: a double-click menu, a command line,
+or any Claude chat (MCP server).
 
 - **Per-account queues.** Every account has its own `pending/` and `uploaded/` folder. An item moves
   to `uploaded/` by itself once it's live, with a receipt holding its link.
@@ -32,6 +33,8 @@ youtube-uploader/
 │   ├── library.py            queues: list, find, stage, mark uploaded
 │   ├── service.py            upload use cases shared by CLI, menu and MCP
 │   ├── platforms/            youtube.py, instagram.py
+│   ├── storage.py            temporary photo hosting on Cloudflare R2 (Instagram photos)
+│   ├── media.py              ffmpeg: photo → JPEG / vertical video
 │   ├── cli.py, menu.py       command line and interactive menu
 │   └── mcp_server.py         tools for Claude
 ├── tests/                    unit tests (no network; Instagram runs against a fake API)
@@ -69,6 +72,8 @@ uploader.bat accounts                              # accounts, login status, pen
 uploader.bat list instagram:rhea                   # what's waiting for that account
 uploader.bat list youtube --status uploaded        # what's live, with links
 uploader.bat stage D:\clips\ep5.mp4 --to youtube:coach --to instagram:rhea   # queue a video for two accounts
+uploader.bat stage a.jpg b.jpg c.mp4 --to instagram:rhea --name trip          # Instagram carousel
+uploader.bat stage poster.jpg --to instagram:rhea --as story                 # Instagram story
 uploader.bat check youtube:coach ep5               # dry run: title/caption, schedule, cover - uploads nothing
 uploader.bat upload youtube:coach ep5              # upload one (asks first)
 uploader.bat upload instagram:rhea --all           # everything pending that's due
@@ -79,7 +84,9 @@ An item is a folder: the video plus `metadata.json`, `description.txt`, `thumbna
 can be shortened to any unique start, e.g. `seduction-03`.
 
 `stage` hard-links the video into each queue, so one video for three accounts takes the disk space
-of one. Still images are turned into a short vertical video for Instagram.
+of one. On Instagram a photo becomes a photo post (or a story or Reel with `--as`). Photos are hosted
+on your Cloudflare R2 bucket for the few seconds Instagram needs to fetch them
+([docs/instagram.md](docs/instagram.md#photo-hosting-cloudflare-r2)).
 
 Or ask Claude in any chat: *"What's pending for instagram:rhea?"*, *"Check part-11 on youtube:coach"*,
 *"Upload part-11 to youtube:coach."*

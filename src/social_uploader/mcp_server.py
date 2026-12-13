@@ -115,7 +115,8 @@ def check_media(target: str, item: str = "") -> str:
 @mcp.tool()
 def upload_media(target: str, items: list[str] | None = None, all_pending: bool = False,
                  force: bool = False, now: bool = False) -> str:
-    """Upload queue items to one account in the background; returns a job id for job_status.
+    """Upload (publish) queue items to one account in the background; returns a job id for job_status.
+    Instagram items are Reels, photo posts, carousels or stories, as check_media shows.
     Uploads are public or scheduled according to each item's metadata: confirm with the user first.
 
     target: "youtube:coach", "instagram:rhea", ... items: item folder names (or unique prefixes).
@@ -167,16 +168,29 @@ def job_status(job_id: str) -> str:
 
 
 @mcp.tool()
-def stage_media(source_path: str, targets: list[str], name: str = "", copy: bool = False) -> str:
-    """Put an existing folder, video file or image into the pending queue of one or more accounts
-    (e.g. targets=["instagram:rhea", "youtube:coach"]). Videos are hard-linked (no extra space) unless copy=True.
-    Images become a 6-second vertical video. source_path: absolute Windows path."""
+def stage_media(source_paths: list[str], targets: list[str], instagram_type: str = "", name: str = "",
+                copy: bool = False) -> str:
+    """Put media into the pending queue of one or more accounts (e.g. targets=["instagram:rhea", "youtube:coach"]).
+
+    source_paths: absolute Windows paths. One folder, one video or one photo; or several photos/videos,
+    which become an Instagram carousel (2-20 files, in the given order).
+    instagram_type: reel | post | carousel | story ("" = automatic: video = reel, photo = post,
+    several files = carousel). For YouTube, a photo becomes a short vertical video.
+    Photos on Instagram are posted as photos (needs R2 photo hosting in .env); type "reel" turns a photo
+    into a 6-second video instead. Videos are hard-linked (no extra disk space) unless copy=True."""
     try:
         s = _settings()
-        staged = library.stage(s, Path(source_path), [s.resolve(t) for t in targets], name=name or None, copy=copy)
+        staged = library.stage(s, [Path(p) for p in source_paths], [s.resolve(t) for t in targets],
+                               name=name or None, copy=copy, as_type=instagram_type or None)
     except (ConfigError, OSError) as e:
         return _error(e)
-    return "\n".join(f"✓ {i.account.key}: {i.path}" for i in staged)
+    out = []
+    for i in staged:
+        try:
+            out.append(f"✓ {i.account.key}: {i.path}\n" + service.check(s, i))
+        except (ValueError, OSError) as e:
+            out.append(f"✓ {i.account.key}: {i.path}\n  (not ready yet: {e})")
+    return "\n\n".join(out)
 
 
 @mcp.tool()
@@ -184,12 +198,13 @@ def prepare_media(target: str, video_path: str, title: str, description: str = "
                   tags: list[str] | None = None, privacy: str = "private", publish_at: str = "",
                   playlist: str = "", category: str = "22", made_for_kids: bool = False,
                   notify_subscribers: bool = True, language: str = "", contains_synthetic_media: bool = False,
-                  thumbnail_path: str = "", name: str = "", move_files: bool = False) -> str:
+                  thumbnail_path: str = "", instagram_type: str = "", name: str = "", move_files: bool = False) -> str:
     """Create a ready-to-upload item in an account's pending queue from a video file plus details.
 
     target: "youtube:coach", "instagram:rhea", ... video_path / thumbnail_path: absolute paths on this computer.
     privacy (YouTube): public | unlisted | private. publish_at: ISO time with timezone (YouTube schedules it;
     Instagram posts at/after it). instagram_caption: caption for Instagram (default: description).
+    instagram_type: reel (default for a video) or story. For photos and carousels use stage_media.
     Returns the item name and a dry-run check."""
     try:
         s = _settings()
@@ -213,6 +228,10 @@ def prepare_media(target: str, video_path: str, title: str, description: str = "
                 "notify_subscribers": notify_subscribers, "contains_synthetic_media": contains_synthetic_media}
         if language:
             meta["language"] = language
+        if instagram_type:
+            if instagram_type not in ("reel", "story"):
+                return "ERROR: instagram_type for a video is reel or story (use stage_media for photos and carousels)."
+            meta["instagram"] = {"type": instagram_type}
         (dest / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
         if description:
             (dest / "description.txt").write_text(description, encoding="utf-8")

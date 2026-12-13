@@ -5,7 +5,8 @@
     uploader list [TARGET] [--status S]       items in queues (pending, uploaded or all)
     uploader check TARGET [ITEM ...]          dry run: validate items, upload nothing
     uploader upload TARGET ITEM ... | --all   upload items (asks first unless -y)
-    uploader stage SOURCE --to TARGET ...     put a folder/video/image into account queues
+    uploader stage SOURCE... --to TARGET ...  put a folder, video, photo(s) into account queues
+                    [--as reel|post|carousel|story]   (several files = Instagram carousel)
     uploader login TARGET                     YouTube: browser login. Instagram: check the token
     uploader doctor [--online]                check configuration, secrets and folders
     uploader init                             create the queue folders
@@ -20,7 +21,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import __version__, library, platforms, service
+from . import __version__, library, platforms, service, storage
 from .config import PLATFORMS, ConfigError, Settings, load_settings
 from .logging_setup import configure
 from .platforms.base import ConsoleReporter
@@ -109,10 +110,16 @@ def cmd_upload(settings: Settings, args) -> int:
 
 def cmd_stage(settings: Settings, args) -> int:
     accounts = [settings.resolve(t) for t in args.to]
-    staged = library.stage(settings, Path(args.source), accounts, name=args.name, copy=args.copy,
-                           reel_seconds=args.seconds)
+    staged = library.stage(settings, [Path(s) for s in args.source], accounts, name=args.name, copy=args.copy,
+                           as_type=args.as_type, reel_seconds=args.seconds)
     for s in staged:
-        print(f"✓ staged for {s.account.key}: {s.path}")
+        kind = ""
+        if s.account.platform == "instagram":
+            try:
+                kind = f" (as {platforms.instagram.load_job(s.path)['type']})"
+            except ValueError:
+                pass
+        print(f"✓ staged for {s.account.key}{kind}: {s.path}")
     print("Add or edit metadata.json / description.txt / instagram_caption.txt there, then run: uploader check <target>")
     return 0
 
@@ -149,6 +156,11 @@ def cmd_doctor(settings: Settings, args) -> int:
     line(settings.media_root.exists(), f"media root {settings.media_root}")
     if settings.accounts.get("youtube"):
         line(settings.youtube_client_secret.exists(), f"YouTube client secret {settings.youtube_client_secret}")
+    if settings.accounts.get("instagram"):
+        st = storage.status(settings, args.online)
+        print(f"  {'✓' if not st.startswith(('not set up', 'problem')) else '·' if st.startswith('not set up') else '✗'} "
+              f"photo hosting (R2): {st}")
+        problems += st.startswith("problem")
     for a in settings.all_accounts():
         st = platforms.get(a.platform).status(settings, a, args.online)
         line(not any(w in st for w in ("not ", "missing", "problem")), f"{a.key} ({a.handle}): {st}")
@@ -195,12 +207,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-y", "--yes", action="store_true", help="don't ask for confirmation")
     s.set_defaults(func=cmd_upload)
 
-    s = sub.add_parser("stage", help="put a folder, video or image into account queues")
-    s.add_argument("source")
+    s = sub.add_parser("stage", help="put a folder, video or photo(s) into account queues")
+    s.add_argument("source", nargs="+", help="a folder, a video, a photo, or several files for a carousel")
+    s.add_argument("--as", dest="as_type", choices=library.INSTAGRAM_TYPES,
+                   help="Instagram type (default: video=reel, photo=post, several files=carousel)")
     s.add_argument("--to", action="append", required=True, metavar="TARGET", help="repeat for several accounts")
     s.add_argument("--name", help="item folder name (default: source name)")
     s.add_argument("--copy", action="store_true", help="copy the video instead of hard-linking it")
-    s.add_argument("--seconds", type=int, default=6, help="image -> video length")
+    s.add_argument("--seconds", type=int, default=6, help="photo -> video length (YouTube, or --as reel)")
     s.set_defaults(func=cmd_stage)
 
     s = sub.add_parser("login", help="YouTube: browser login; Instagram: check which accounts the token reaches")

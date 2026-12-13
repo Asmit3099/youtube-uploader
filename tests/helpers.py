@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
+import urllib.request
 import sys
 import tempfile
 import threading
@@ -85,6 +87,7 @@ class FakeGraph:
         self.limit_for: set[str] = set()            # ig ids whose publish hits the daily limit
         self.fail_status_for: set[str] = set()      # ig ids whose processing ends in ERROR
         self.transient_create = 0                   # number of 500s to return before creating
+        self.fetched: list[dict] = []               # photos Instagram downloaded from image_url
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -141,6 +144,12 @@ class FakeGraph:
                 host, rest = u.path.split("/v27.0/", 1)
                 igid, action = rest.split("/")
                 if action == "media":
+                    if "image_url" in f:  # like Instagram: download the photo now, fail if it isn't public
+                        try:
+                            data = urllib.request.urlopen(f["image_url"], timeout=10).read()
+                        except Exception:
+                            return self.send(400, {"error": {"message": "Media download has failed.", "code": 9004}})
+                        fake.fetched.append({"url": f["image_url"], "bytes": len(data), "jpeg": data[:3] == b"\xff\xd8\xff"})
                     if fake.transient_create:
                         fake.transient_create -= 1
                         return self.send(500, {"error": {"message": "temporary", "is_transient": True, "code": 2}})
@@ -163,3 +172,80 @@ class FakeGraph:
 
     def close(self):
         self.server.shutdown()
+
+
+class FakeR2:
+    """Fake Cloudflare R2: signed PUT/DELETE on /bucket/<key>, public GET on /public/<key>."""
+
+    ACCESS_KEY = "R2TESTKEY"
+
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+        self.puts: list[str] = []
+        self.deletes: list[str] = []
+        self.fail_puts = False
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self, code, body=b"", ctype="application/xml"):
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def authorized(self, body=b""):
+                auth = self.headers.get("Authorization", "")
+                ok = (auth.startswith(f"AWS4-HMAC-SHA256 Credential={fake.ACCESS_KEY}/") and "/auto/s3/aws4_request" in auth
+                      and self.headers.get("x-amz-content-sha256") == hashlib.sha256(body).hexdigest())
+                if not ok:
+                    self.reply(403, b"<Error><Code>SignatureDoesNotMatch</Code><Message>bad</Message></Error>")
+                return ok
+
+            def do_PUT(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                if not self.authorized(body):
+                    return
+                if fake.fail_puts:
+                    return self.reply(507, b"<Error><Code>InternalError</Code></Error>")
+                key = self.path.split("/", 2)[2]
+                fake.objects[key] = body
+                fake.puts.append(key)
+                self.reply(200)
+
+            def do_DELETE(self):
+                if not self.authorized():
+                    return
+                key = self.path.split("/", 2)[2]
+                fake.objects.pop(key, None)
+                fake.deletes.append(key)
+                self.reply(204)
+
+            def do_GET(self):
+                key = self.path.split("/", 2)[2]
+                if self.path.startswith("/public/") and key in fake.objects:
+                    return self.reply(200, fake.objects[key], "application/octet-stream")
+                self.reply(404, b"not found", "text/plain")
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def env(self) -> str:
+        return (f"R2_ENDPOINT={self.base}\nR2_ACCESS_KEY_ID={self.ACCESS_KEY}\nR2_SECRET_ACCESS_KEY=secret\n"
+                f"R2_BUCKET=bucket\nR2_PUBLIC_URL={self.base}/public\n")
+
+    def close(self):
+        self.server.shutdown()
+
+
+def make_image(path: Path, w: int, h: int, color: str = "red") -> Path:
+    """A real image file, drawn by ffmpeg."""
+    import subprocess
+    from social_uploader.media import ffmpeg_exe
+    subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"color=c={color}:s={w}x{h}",
+                    "-frames:v", "1", str(path)], check=True)
+    return path

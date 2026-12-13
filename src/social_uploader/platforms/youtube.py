@@ -165,7 +165,7 @@ def is_due(item: MediaItem) -> bool:
     return True  # YouTube schedules natively (publishAt), so uploading early is fine
 
 
-def describe(item: MediaItem) -> str:
+def describe(item: MediaItem, settings=None) -> str:
     j = load_job(item.path)
     s = j["body"]
     size = j["video"].stat().st_size / 1_048_576

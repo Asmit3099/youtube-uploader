@@ -40,7 +40,7 @@ def overview(settings: Settings, online: bool = False) -> list[dict]:
 def check(settings: Settings, item: MediaItem) -> str:
     """Dry-run description of one item; raises ValueError if it can't be uploaded."""
     p = platforms.get(item.account.platform)
-    lines = [f"✓ {item.account.key} / {item.status} / {item.name}", p.describe(item)]
+    lines = [f"✓ {item.account.key} / {item.status} / {item.name}", p.describe(item, settings)]
     if item.url:
         lines.append(f"  uploaded:  {item.url}")
     return "\n".join(lines)
@@ -81,7 +81,7 @@ def upload_items(settings: Settings, account: Account, items: list[MediaItem], *
                 reporter.info(f"- not due yet: {item.name} (use --now to post anyway)")
                 done(Result(item.name, account.key, skipped="not due yet"))
                 continue
-            p.describe(item)  # validates metadata before connecting
+            p.describe(item, settings)  # validates metadata (and photo hosting) before connecting
         except (ValueError, OSError) as e:
             reporter.info(f"✗ {item.name}: {e}")
             done(Result(item.name, account.key, error=str(e)))

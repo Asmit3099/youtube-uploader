@@ -3,9 +3,9 @@
     <media_root>/<platform>/<account>/pending/<item>/    waiting to be uploaded
     <media_root>/<platform>/<account>/uploaded/<item>/   done (moved here after a successful upload)
 
-An item is a folder holding one video plus optional metadata.json, description.txt,
-instagram_caption.txt and thumbnail. Staging the same video for several accounts
-hard-links it, so it takes no extra disk space.
+An item is a folder holding the media (a video, a photo, or several files for an Instagram
+carousel) plus optional metadata.json, description.txt, instagram_caption.txt and thumbnail.
+Staging the same video for several accounts hard-links it, so it takes no extra disk space.
 """
 
 from __future__ import annotations
@@ -135,42 +135,84 @@ def slug(text: str) -> str:
     return re.sub(r"[\s_]+", "-", s)[:60].strip("-") or "item"
 
 
-def stage(settings: Settings, source: Path, accounts: list[Account], name: str | None = None,
-          copy: bool = False, reel_seconds: int = 6) -> list[MediaItem]:
-    """Put a video folder, a video file or an image into the pending queue of each account.
+INSTAGRAM_TYPES = ("reel", "post", "carousel", "story")
 
-    Folder: the video is hard-linked (or copied), metadata/description/caption/thumbnail are copied,
-            and upload receipts are left behind.
-    Video file: placed in a new folder.
-    Image file: turned into a short vertical video (needs ffmpeg, see media.py).
+
+def _set_instagram_type(folder: Path, kind: str) -> None:
+    meta_path = folder / "metadata.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    meta.setdefault("instagram", {})["type"] = kind
+    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _place(src: Path, dest: Path, copy: bool) -> None:
+    if src.suffix.lower() in VIDEO_EXT:
+        _link_or_copy(src, dest, copy)
+    else:
+        shutil.copy2(src, dest)
+
+
+def stage(settings: Settings, sources: Path | str | list, accounts: list[Account], name: str | None = None,
+          copy: bool = False, as_type: str | None = None, reel_seconds: int = 6) -> list[MediaItem]:
+    """Put media into the pending queue of each account.
+
+    One folder:  videos are hard-linked (or copied), other files copied, upload receipts left behind.
+    One video:   placed in a new folder.
+    One photo:   Instagram: kept as a photo post (or story with as_type="story").
+                 YouTube, or as_type="reel": turned into a short vertical video (needs ffmpeg).
+    Several photos/videos: an Instagram carousel, files numbered 01-, 02-, ... in the given order.
+    as_type (Instagram): reel, post, carousel or story; written to metadata.json as instagram.type.
     """
-    source = Path(source).expanduser().resolve()
-    if not source.exists():
-        raise ConfigError(f"Not found: {source}")
+    srcs = [Path(s).expanduser().resolve() for s in (sources if isinstance(sources, (list, tuple)) else [sources])]
+    if not srcs:
+        raise ConfigError("Nothing to stage.")
+    for s in srcs:
+        if not s.exists():
+            raise ConfigError(f"Not found: {s}")
     if not accounts:
         raise ConfigError("Say which account(s) to stage for, e.g. instagram:rhea")
-    name = slug(name) if name else (source.name if source.is_dir() else slug(source.stem))
+    if as_type and as_type not in INSTAGRAM_TYPES:
+        raise ConfigError(f"--as must be one of {', '.join(INSTAGRAM_TYPES)}")
+    multi = len(srcs) > 1
+    if multi:
+        bad = [s.name for s in srcs if s.is_dir() or s.suffix.lower() not in VIDEO_EXT | IMAGE_EXT]
+        if bad:
+            raise ConfigError(f"A carousel is made of photo and video files; not: {', '.join(bad)}")
+        if as_type not in (None, "carousel"):
+            raise ConfigError(f"Several files make a carousel, not a {as_type}.")
+        if any(a.platform != "instagram" for a in accounts):
+            raise ConfigError("Several files make an Instagram carousel; YouTube takes one video per item.")
+    src = srcs[0]
+    if not multi and not src.is_dir() and src.suffix.lower() not in VIDEO_EXT | IMAGE_EXT:
+        raise ConfigError(f"{src.name}: not a folder, video or photo")
+    if as_type == "carousel" and not multi and not src.is_dir():
+        raise ConfigError("A carousel needs several files (or a folder holding them).")
+    name = slug(name) if name else (src.name if src.is_dir() and not multi else slug(src.stem))
     staged = []
     for account in accounts:
         dest = _unique(settings.queue_dir(account, "pending") / name)
         dest.mkdir(parents=True)
         try:
-            if source.is_dir():
-                for f in sorted(source.iterdir()):
-                    if not f.is_file() or f.name in RECEIPTS.values():
-                        continue
-                    if f.suffix.lower() in VIDEO_EXT:
-                        _link_or_copy(f, dest / f.name, copy)
-                    else:
-                        shutil.copy2(f, dest / f.name)
-            elif source.suffix.lower() in VIDEO_EXT:
-                _link_or_copy(source, dest / source.name, copy)
-            elif source.suffix.lower() in IMAGE_EXT:
+            kind = as_type if account.platform == "instagram" else None
+            if multi:
+                for n, f in enumerate(srcs, 1):
+                    _place(f, dest / f"{n:02d}-{slug(f.stem)}{f.suffix.lower()}", copy)
+                kind = "carousel"
+            elif src.is_dir():
+                for f in sorted(src.iterdir()):
+                    if f.is_file() and f.name not in RECEIPTS.values():
+                        _place(f, dest / f.name, copy)
+            elif src.suffix.lower() in VIDEO_EXT:
+                _link_or_copy(src, dest / src.name, copy)
+            elif account.platform == "youtube" or kind == "reel":
                 from .media import image_to_reel
-                image_to_reel(source, dest / "reel.mp4", seconds=reel_seconds)
-                shutil.copy2(source, dest / f"source{source.suffix.lower()}")
+                image_to_reel(src, dest / "reel.mp4", seconds=reel_seconds)
+                shutil.copy2(src, dest / f"source{src.suffix.lower()}")
             else:
-                raise ConfigError(f"{source.name}: not a folder, video or image")
+                shutil.copy2(src, dest / src.name)
+                kind = kind or "post"
+            if kind:
+                _set_instagram_type(dest, kind)
         except Exception:
             shutil.rmtree(dest, ignore_errors=True)
             raise

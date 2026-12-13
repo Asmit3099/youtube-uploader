@@ -21,6 +21,8 @@ Environment variables override `.env`, so a CI job or a second machine can set t
 | `YOUTUBE_CLIENT_SECRET_FILE` | `secrets/youtube/client_secret.json` | Google OAuth client, shared by all channels |
 | `META_GRAPH_API_VERSION` | `v27.0` | Instagram API version |
 | `INSTAGRAM_TOKEN_*` | | Instagram tokens; any name, referenced from accounts.toml |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` | | Cloudflare R2 photo hosting for Instagram photos ([setup](instagram.md#photo-hosting-cloudflare-r2)) |
+| `R2_ENDPOINT` | `https://<account id>.r2.cloudflarestorage.com` | only for EU-jurisdiction buckets |
 
 Relative paths are relative to the project folder. Media can live elsewhere, e.g.
 `UPLOADER_MEDIA_ROOT=E:\Videos\queues`.
@@ -76,7 +78,8 @@ checked, so an item that somehow stays in `pending/` with a receipt is skipped a
 
 ```
 part-11/
-  video.mp4               the video (.mp4/.mov for Instagram)
+  video.mp4               the media: a video (.mp4/.mov for Instagram), a photo, or for an
+                          Instagram carousel several files posted in name order (01-a.jpg, 02-b.mp4)
   metadata.json           details (copy metadata.example.json)
   description.txt         optional: long YouTube description
   thumbnail.jpg           optional: YouTube thumbnail

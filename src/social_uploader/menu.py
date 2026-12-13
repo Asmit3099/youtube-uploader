@@ -87,14 +87,26 @@ def _upload(settings):
 
 
 def _stage(settings):
-    src = input("Path of the folder, video or image (drag it here): ").strip().strip('"')
-    if not src:
+    print("Drag a folder, video or photo here and press Enter. Several files (one per line) make a carousel.")
+    srcs = []
+    while True:
+        line = input(f"  file {len(srcs) + 1} (Enter when done): " if srcs else "  path: ").strip().strip('"')
+        if not line:
+            break
+        srcs.append(Path(line))
+    if not srcs:
         return
     accounts = settings.all_accounts()
     picks = _pick("Stage for which account(s)", [f"{a.key}  {a.handle}" for a in accounts], allow_all=True)
     if not picks:
         return
-    for s in library.stage(settings, Path(src), [accounts[p] for p in picks]):
+    chosen = [accounts[p] for p in picks]
+    as_type = None
+    if len(srcs) == 1 and any(a.platform == "instagram" for a in chosen):
+        types = ["automatic (video = reel, photo = post)", "reel", "post", "story"]
+        t = _pick("Instagram type", types)
+        as_type = None if not t or t[0] == 0 else types[t[0]]
+    for s in library.stage(settings, srcs, chosen, as_type=as_type):
         print(f"✓ staged for {s.account.key}: {s.path}")
 
 

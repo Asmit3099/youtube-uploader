@@ -1,4 +1,7 @@
-"""Instagram Reels uploads (Instagram Platform API).
+"""Instagram publishing (Instagram Platform API): Reels, photo posts, carousels and stories.
+
+Videos are sent straight from disk (resumable upload). Photos must be fetched by Instagram from a
+public URL, so they are converted to JPEG and hosted briefly on Cloudflare R2 (see storage.py).
 
 Tokens live in .env; config/accounts.toml says which token each account uses:
     EAA...  Unified login (newer Meta apps) or Facebook login. Host graph.facebook.com.
@@ -12,20 +15,28 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
 
+from .. import storage
 from ..config import Account, ConfigError, Settings
 from ..library import MediaItem
+from ..media import feed_geometry, image_size, prepare_image
 from .base import Reporter, UploadError
 
 NAME = "instagram"
 RECEIPT = "instagram.json"
 CAPTION_FILE = "instagram_caption.txt"
 VIDEO_EXT = {".mp4", ".mov"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+TYPES = ("reel", "post", "carousel", "story")
+MIN_CAROUSEL, MAX_CAROUSEL = 2, 20
+EXTRA_PREFIXES = ("thumbnail", "source", "cover")
 MAX_CAPTION, MAX_HASHTAGS, MAX_MENTIONS = 2200, 30, 20
 PROCESS_TIMEOUT = 20 * 60
 TIMEOUT = (15, 120)
@@ -172,7 +183,8 @@ def connect(settings: Settings, account: Account, interactive: bool = False) -> 
     for a in accs:
         if a["username"].lower() == username:
             api = settings.graph_instagram_url if mode == "instagram" else settings.graph_facebook_url
-            return {"username": a["username"], "id": a["id"], "token": token, "api": api, "mode": mode}
+            return {"username": a["username"], "id": a["id"], "token": token, "api": api, "mode": mode,
+                    "settings": settings}
     found = ", ".join(f"@{a['username']}" for a in accs)
     raise ConfigError(f"{account.key}: @{username} isn't reachable with {account.options['token_env']} "
                       f"(it can reach: {found}). Share the account with your Meta app, or fix the username.")
@@ -216,30 +228,71 @@ def _parse_time(value):
     return dt
 
 
+def _is_extra(p: Path) -> bool:
+    """Files in an item folder that are never posted: YouTube thumbnail, image a reel was made from, Reel cover."""
+    return p.stem.lower().startswith(EXTRA_PREFIXES)
+
+
+def media_files(folder: Path) -> list[Path]:
+    """Postable files in name order (01.jpg, 02.mp4, ...)."""
+    return sorted((p for p in folder.iterdir()
+                   if p.is_file() and p.suffix.lower() in VIDEO_EXT | IMAGE_EXT and not _is_extra(p)),
+                  key=lambda p: p.name.lower())
+
+
+def _caption(folder: Path, meta: dict, ig: dict) -> tuple[str, str]:
+    cap_file = folder / CAPTION_FILE
+    if cap_file.exists():
+        return cap_file.read_text(encoding="utf-8").strip(), CAPTION_FILE
+    if ig.get("caption"):
+        return ig["caption"].strip(), "metadata.json instagram.caption"
+    desc = folder / "description.txt"
+    text = desc.read_text(encoding="utf-8") if desc.exists() else meta.get("description", "")
+    return _clean_youtube_text(text), "description.txt (YouTube text, #shorts removed)"
+
+
 def load_job(folder: Path) -> dict:
+    """Read and validate an item folder. Type: instagram.type in metadata.json, else inferred
+    (one video = reel, one photo = post, several files = carousel). Stories must be asked for."""
     meta_path = folder / "metadata.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
     ig = meta.get("instagram") or {}
 
-    if meta.get("video"):
-        video = folder / meta["video"]
-    else:
-        files = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXT)
-        video = files[0] if files else None
-    if not video or not video.exists():
-        raise ValueError(f"No .mp4 or .mov video found in {folder.name} (Instagram accepts only these)")
-    if video.suffix.lower() not in VIDEO_EXT:
-        raise ValueError(f"{video.name}: Instagram accepts only .mp4 or .mov")
+    files = [folder / meta["video"]] if meta.get("video") else media_files(folder)
+    for f in files:
+        if not f.exists():
+            raise ValueError(f"{f.name} not found in {folder.name}")
+    other = [f.name for f in (folder.iterdir()) if f.is_file() and f.suffix.lower() in {".mkv", ".avi", ".webm", ".m4v"}]
+    if not files:
+        raise ValueError(f"No photo (.jpg/.png/.webp) or .mp4/.mov video in {folder.name}"
+                         + (f" ({', '.join(other)}: Instagram accepts only .mp4 or .mov)" if other else ""))
+    videos = [f for f in files if f.suffix.lower() in VIDEO_EXT]
+    images = [f for f in files if f.suffix.lower() in IMAGE_EXT]
 
-    cap_file = folder / CAPTION_FILE
-    if cap_file.exists():
-        caption, source = cap_file.read_text(encoding="utf-8").strip(), CAPTION_FILE
-    elif ig.get("caption"):
-        caption, source = ig["caption"].strip(), "metadata.json instagram.caption"
-    else:
-        desc = folder / "description.txt"
-        text = desc.read_text(encoding="utf-8") if desc.exists() else meta.get("description", "")
-        caption, source = _clean_youtube_text(text), "description.txt (YouTube text, #shorts removed)"
+    kind = str(ig.get("type") or "").lower()
+    if not kind:
+        kind = "carousel" if len(files) > 1 else ("reel" if videos else "post")
+    if kind not in TYPES:
+        raise ValueError(f"instagram.type must be one of {', '.join(TYPES)}, not {kind!r}")
+    if kind == "post" and videos and not images and len(videos) == 1:
+        kind = "reel"   # Instagram publishes every feed video as a Reel
+    if kind == "reel":
+        if not videos:
+            raise ValueError("A Reel needs a .mp4/.mov video. For a photo use type post or story, "
+                             "or stage the photo with --as reel to turn it into a video.")
+        files, images = [videos[0]], []
+    elif kind in ("post", "story"):
+        if len(files) != 1:
+            raise ValueError(f"A {kind} takes one file; {folder.name} has {len(files)} "
+                             f"({', '.join(f.name for f in files)}). Use type carousel for several.")
+    elif not MIN_CAROUSEL <= len(files) <= MAX_CAROUSEL:
+        raise ValueError(f"A carousel takes {MIN_CAROUSEL} to {MAX_CAROUSEL} photos/videos; {folder.name} has {len(files)}.")
+
+    fit = ig.get("fit", "pad")
+    if fit not in ("pad", "crop"):
+        raise ValueError("instagram.fit must be pad or crop")
+
+    caption, source = ("", "stories have no caption") if kind == "story" else _caption(folder, meta, ig)
     if len(caption) > MAX_CAPTION:
         raise ValueError(f"Caption is {len(caption)} characters; Instagram allows {MAX_CAPTION}.")
     hashtags = re.findall(r"(?<!\w)#\w+", caption)
@@ -254,21 +307,34 @@ def load_job(folder: Path) -> dict:
     if len(collaborators) > 3:
         raise ValueError("Instagram allows at most 3 collaborators.")
 
-    params = {"media_type": "REELS", "upload_type": "resumable", "caption": caption}
-    if collaborators:
+    alt = ig.get("alt_text") or []
+    alt = [alt] if isinstance(alt, str) else list(alt)
+
+    # parameters of the top-level container (media and per-child fields are added at upload)
+    params: dict[str, str] = {}
+    if caption:
+        params["caption"] = caption
+    if collaborators and kind != "story":
         params["collaborators"] = json.dumps([c.lstrip("@") for c in collaborators])
-    if ig.get("cover_url"):
-        params["cover_url"] = ig["cover_url"]
-    elif ig.get("thumb_offset_ms") is not None:
-        params["thumb_offset"] = str(int(ig["thumb_offset_ms"]))
-    if ig.get("is_ai_generated", meta.get("contains_synthetic_media", False)):
-        params["is_ai_generated"] = "true"
+    if kind == "reel":
+        if ig.get("cover_url"):
+            params["cover_url"] = ig["cover_url"]
+        elif ig.get("thumb_offset_ms") is not None:
+            params["thumb_offset"] = str(int(ig["thumb_offset_ms"]))
+        if ig.get("is_ai_generated", meta.get("contains_synthetic_media", False)):
+            params["is_ai_generated"] = "true"
+        if ig.get("share_to_feed") is False:
+            params["share_to_feed"] = "false"
+    if kind == "post" and alt:
+        params["alt_text"] = alt[0]
 
     return {
-        "folder": folder, "video": video, "caption": caption, "caption_source": source,
-        "hashtags": len(hashtags),
+        "folder": folder, "type": kind, "type_set": bool(ig.get("type")), "files": files, "images": images,
+        "video": videos[0] if kind == "reel" else None,
+        "caption": caption, "caption_source": source, "hashtags": len(hashtags),
         "publish_at": _parse_time(ig["publish_at"] if "publish_at" in ig else meta.get("publish_at")),
-        "params": params,
+        "fit": fit, "alt_text": alt, "params": params,
+        "ai_label": bool(ig.get("is_ai_generated", meta.get("contains_synthetic_media", False))),
     }
 
 
@@ -278,32 +344,60 @@ def is_due(item: MediaItem) -> bool:
     return p is None or p <= _now()
 
 
-def describe(item: MediaItem) -> str:
+def describe(item: MediaItem, settings: Settings | None = None) -> str:
+    """Dry-run summary. Raises ValueError if the item can't be posted (including missing photo hosting)."""
     j = load_job(item.path)
-    first = j["caption"].splitlines()[0] if j["caption"] else "(empty)"
+    if j["images"] and settings is not None and not storage.configured(settings):
+        raise ValueError(f"{j['type']} with photos needs photo hosting: set "
+                         f"{', '.join(storage.missing(settings))} in .env (docs/instagram.md, 'Photo hosting').")
     when = "now" if j["publish_at"] is None else j["publish_at"].isoformat()
     if j["publish_at"] and j["publish_at"] > _now():
         when += "  (not due yet - skipped until then)"
+
+    def size(f):
+        return f"{f.stat().st_size / 1_048_576:.1f} MB"
+
+    lines = [f"  type:      {j['type']}" + ("" if j["type_set"] else "  (inferred; set instagram.type to change)")]
+    for n, f in enumerate(j["files"], 1):
+        label = "file:" if len(j["files"]) == 1 else f"{n:>2}."
+        extra = ""
+        if f in j["images"]:
+            extra = ", photo: sent as JPEG via photo hosting"
+            try:
+                w, h = image_size(f)
+                if j["type"] == "story":
+                    extra += f", {w}x{h}"
+                else:
+                    op, *_ , tw, th = feed_geometry(w, h, j["fit"])
+                    done = {"pad": "padded", "crop": "cropped"}.get(op)
+                    extra += f", {w}x{h}" + (f" -> {done} to {tw}x{th}" if done else "")
+            except (ValueError, ConfigError, OSError):
+                pass
+        lines.append(f"  {label:<10} {f.name} ({size(f)}{extra})")
+    if j["type"] == "story":
+        lines.append("  caption:   (stories have no caption)")
+    else:
+        first = j["caption"].splitlines()[0] if j["caption"] else "(empty)"
+        lines += [f"  caption:   {first[:80]}{'...' if len(first) > 80 else ''}",
+                  f"             {len(j['caption'])} chars, {j['hashtags']} hashtags, from {j['caption_source']}"]
+    lines.append(f"  post at:   {when}")
     p = j["params"]
-    cover = p.get("cover_url") or (f"frame at {p['thumb_offset']} ms" if "thumb_offset" in p else "Instagram's default frame")
-    return "\n".join([
-        f"  video:     {j['video'].name} ({j['video'].stat().st_size / 1_048_576:.1f} MB)",
-        f"  caption:   {first[:80]}{'...' if len(first) > 80 else ''}",
-        f"             {len(j['caption'])} chars, {j['hashtags']} hashtags, from {j['caption_source']}",
-        f"  post at:   {when}",
-        f"  cover:     {cover}",
-        f"  AI label:  {'yes' if p.get('is_ai_generated') else 'no'}",
-    ])
+    if j["type"] == "reel":
+        cover = p.get("cover_url") or (f"frame at {p['thumb_offset']} ms" if "thumb_offset" in p else "Instagram's default frame")
+        lines += [f"  cover:     {cover}", f"  AI label:  {'yes' if p.get('is_ai_generated') else 'no'}"]
+    elif j["ai_label"]:
+        lines.append("  AI label:  not available through the API for this type (Reels only)")
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------- upload
 class _ProgressFile:
     """File wrapper that reports upload progress and gives requests a length."""
 
-    def __init__(self, path: Path, reporter: Reporter):
+    def __init__(self, path: Path, reporter: Reporter, label: str):
         self.f = open(path, "rb")
         self.size = path.stat().st_size
-        self.sent, self.last, self.reporter = 0, -1, reporter
+        self.sent, self.last, self.reporter, self.label = 0, -1, reporter, label
 
     def __len__(self):
         return self.size
@@ -313,7 +407,7 @@ class _ProgressFile:
         self.sent += len(chunk)
         pct = int(self.sent * 100 / self.size) if self.size else 100
         if pct != self.last and pct < 100:
-            self.reporter.progress("Uploading", pct)
+            self.reporter.progress(self.label, pct)
             self.last = pct
         return chunk
 
@@ -321,54 +415,118 @@ class _ProgressFile:
         self.f.close()
 
 
+def _create(ctx, params, reporter, what="Create post") -> dict:
+    return _retry(lambda: _call("POST", f"{ctx['api']}/{ctx['id']}/media",
+                                data={**params, "access_token": ctx["token"]}), what, reporter)
+
+
+def _create_video(ctx, params, video: Path, reporter, label="Uploading") -> str:
+    """Resumable upload: create the container, then send the file straight from disk."""
+    container = _create(ctx, {**params, "upload_type": "resumable"}, reporter)
+    cid = container["id"]
+    uri = container.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{ctx['api'].rsplit('/', 1)[1]}/{cid}"
+
+    def send():
+        pf = _ProgressFile(video, reporter, label)
+        try:
+            return _call("POST", uri, body=pf, timeout=(15, 600), headers={
+                "Authorization": f"OAuth {ctx['token']}", "offset": "0", "file_size": str(pf.size)})
+        finally:
+            pf.close()
+    res = _retry(send, "Upload", reporter)
+    reporter.progress(label, 100)
+    if isinstance(res, dict) and res.get("success") is False:
+        raise ApiError(f"Upload failed: {res.get('message', res)}")
+    return cid
+
+
+def _wait(ctx, cid, reporter):
+    start = time.time()
+    while True:
+        st = _retry(lambda: _call("GET", f"{ctx['api']}/{cid}", params={"fields": "status_code,status",
+                                                                        "access_token": ctx["token"]}),
+                    "Status check", reporter)
+        code = st.get("status_code")
+        if code in ("FINISHED", "PUBLISHED"):
+            return
+        if code in ("ERROR", "EXPIRED"):
+            raise ApiError(f"Instagram could not process the media ({code}: {st.get('status', 'no details')})")
+        if time.time() - start > PROCESS_TIMEOUT:
+            raise ApiError("Instagram is still processing after 20 minutes; try again later.")
+        time.sleep(3)
+
+
+def _child(ctx, f: Path, url: str | None, alt: str | None, reporter, n: int, total: int) -> str:
+    if url:
+        params = {"image_url": url, "is_carousel_item": "true"}
+        if alt:
+            params["alt_text"] = alt
+        cid = _create(ctx, params, reporter, f"Carousel item {n}")["id"]
+    else:
+        cid = _create_video(ctx, {"media_type": "VIDEO", "is_carousel_item": "true"}, f, reporter,
+                            f"Uploading item {n}/{total}")
+    _wait(ctx, cid, reporter)
+    reporter.info(f"  item {n}/{total} ready: {f.name}")
+    return cid
+
+
+def _build(ctx, job, urls: dict[Path, str], reporter) -> str:
+    """Create (and wait for) the container to publish; returns its id."""
+    kind, p = job["type"], dict(job["params"])
+    if kind == "reel":
+        cid = _create_video(ctx, {**p, "media_type": "REELS"}, job["video"], reporter)
+    elif kind == "story":
+        f = job["files"][0]
+        cid = (_create(ctx, {"media_type": "STORIES", "image_url": urls[f]}, reporter)["id"] if f in urls
+               else _create_video(ctx, {"media_type": "STORIES"}, f, reporter))
+    elif kind == "post":
+        cid = _create(ctx, {**p, "image_url": urls[job["files"][0]]}, reporter)["id"]
+    else:
+        files, alts = job["files"], job["alt_text"]
+        children = [_child(ctx, f, urls.get(f), alts[i] if i < len(alts) else None, reporter, i + 1, len(files))
+                    for i, f in enumerate(files)]
+        cid = _create(ctx, {**p, "media_type": "CAROUSEL", "children": ",".join(children)}, reporter)["id"]
+    _wait(ctx, cid, reporter)
+    reporter.info("  Processing... done")
+    return cid
+
+
 def upload(ctx: dict, item: MediaItem, reporter: Reporter) -> dict:
     job = load_job(item.path)
-    v, api, token = job["video"], ctx["api"], ctx["token"]
-    reporter.info(f"\n▶ {item.name}  →  Instagram Reel on @{ctx['username']} ({item.account.key})")
-    reporter.info(f"  File: {v.name} ({v.stat().st_size / 1_048_576:.1f} MB)")
+    kind = job["type"]
+    reporter.info(f"\n▶ {item.name}  →  Instagram {kind} on @{ctx['username']} ({item.account.key})")
+    reporter.info("  Files: " + ", ".join(f"{f.name} ({f.stat().st_size / 1_048_576:.1f} MB)" for f in job["files"]))
     try:
-        container = _retry(lambda: _call("POST", f"{api}/{ctx['id']}/media",
-                                         data={**job["params"], "access_token": token}), "Create post", reporter)
-        cid = container["id"]
-        uri = container.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{api.rsplit('/', 1)[1]}/{cid}"
-
-        def send():
-            pf = _ProgressFile(v, reporter)
-            try:
-                return _call("POST", uri, body=pf, timeout=(15, 600), headers={
-                    "Authorization": f"OAuth {token}", "offset": "0", "file_size": str(pf.size)})
-            finally:
-                pf.close()
-        res = _retry(send, "Upload", reporter)
-        reporter.progress("Uploading", 100)
-        if isinstance(res, dict) and res.get("success") is False:
-            raise ApiError(f"Upload failed: {res.get('message', res)}")
-
-        start = time.time()
-        while True:
-            st = _retry(lambda: _call("GET", f"{api}/{cid}", params={"fields": "status_code,status",
-                                                                    "access_token": token}), "Status check", reporter)
-            code = st.get("status_code")
-            if code == "FINISHED":
-                break
-            if code in ("ERROR", "EXPIRED"):
-                raise ApiError(f"Instagram could not process the video ({code}: {st.get('status', 'no details')})")
-            if time.time() - start > PROCESS_TIMEOUT:
-                raise ApiError("Instagram is still processing the video after 20 minutes; try again later.")
-            time.sleep(5)
-        reporter.info("  Processing... done")
-
-        media_id = _call("POST", f"{api}/{ctx['id']}/media_publish",
-                         data={"creation_id": cid, "access_token": token})["id"]
+        with tempfile.TemporaryDirectory(prefix="ig-") as tmp:
+            jpgs = {}
+            for n, f in enumerate(job["images"], 1):
+                jpgs[f] = prepare_image(f, Path(tmp) / f"{n:02d}-{f.stem}.jpg",
+                                        "story" if kind == "story" else "feed", job["fit"])
+            if jpgs:
+                store = storage.R2.from_settings(ctx["settings"])
+                reporter.info(f"  Hosting {len(jpgs)} photo(s) on R2 for Instagram to fetch...")
+                with store.hosted(list(jpgs.values())) as links:
+                    cid = _build(ctx, job, dict(zip(jpgs, links)), reporter)
+                    media_id = _call("POST", f"{ctx['api']}/{ctx['id']}/media_publish",
+                                     data={"creation_id": cid, "access_token": ctx["token"]})["id"]
+                reporter.info("  Temporary photo links removed from R2")
+            else:
+                cid = _build(ctx, job, {}, reporter)
+                media_id = _call("POST", f"{ctx['api']}/{ctx['id']}/media_publish",
+                                 data={"creation_id": cid, "access_token": ctx["token"]})["id"]
     except ApiError as e:
         raise UploadError(str(e), limit_reached=e.code in LIMIT_CODES or "limit" in str(e).lower()) from None
+    except storage.StorageError as e:
+        raise UploadError(f"Photo hosting: {e}") from None
+    except (subprocess.CalledProcessError, ValueError) as e:
+        raise UploadError(f"Could not prepare the photo: {e}") from None
     try:
-        url = _call("GET", f"{api}/{media_id}", params={"fields": "permalink", "access_token": token}).get("permalink")
+        url = _call("GET", f"{ctx['api']}/{media_id}", params={"fields": "permalink", "access_token": ctx["token"]}).get("permalink")
     except ApiError:
         url = None
     url = url or f"https://www.instagram.com/{ctx['username']}/"
     reporter.info(f"  ✓ Posted: {url}")
-    receipt = {"media_id": media_id, "url": url, "account": item.account.name, "username": ctx["username"],
-               "posted_at": datetime.now().isoformat(timespec="seconds")}
+    receipt = {"media_id": media_id, "url": url, "type": kind, "account": item.account.name,
+               "username": ctx["username"], "posted_at": datetime.now().isoformat(timespec="seconds")}
     item.receipt_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
     return receipt

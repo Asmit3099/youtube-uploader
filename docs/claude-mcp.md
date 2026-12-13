@@ -27,8 +27,8 @@ other Claude Code sessions) so it loads the new tools.
 | `check_media` | dry run of one or all pending items; uploads nothing |
 | `upload_media` | uploads named items or all pending to one account, in the background |
 | `job_status` | progress and links of an upload job |
-| `stage_media` | puts a folder, video or image into one or more accounts' pending queues |
-| `prepare_media` | creates a pending item from a video file plus title, description, caption, schedule… |
+| `stage_media` | puts a folder, video, photo or several files (a carousel) into one or more accounts' queues; `instagram_type` = reel, post, carousel or story |
+| `prepare_media` | creates a pending item from a video file plus title, description, caption, schedule… (`instagram_type` reel or story) |
 
 Targets are `platform:account`, e.g. `youtube:coach`, `instagram:rhea`.
 
@@ -36,6 +36,8 @@ Targets are `platform:account`, e.g. `youtube:coach`, `instagram:rhea`.
 
 - *"What's pending on each account?"*
 - *"Stage D:\clips\ep5.mp4 for instagram:rhea and youtube:coach."*
+- *"Make a carousel for instagram:rhea from D:\pics\1.jpg, 2.jpg and 3.mp4."*
+- *"Post D:\pics\poster.jpg as a story on instagram:coach."*
 - *"Check part-11 on youtube:coach, then upload it."*
 - *"Post everything that's due on instagram:rhea."*
 
