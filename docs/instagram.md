@@ -132,8 +132,9 @@ Or use the menu (`uploader.bat` → *Stage a file or folder*), or ask Claude:
   blurred, enlarged copy of itself (`"cover_fit": "crop"` centre-crops instead, but usually cuts the
   title). For the sharpest result, add a vertical 9:16 `cover.jpg` made for Instagram: YouTube never
   uses it. Other options: `instagram.thumb_offset_ms` (a frame of the video), `instagram.cover_url`
-  (a public image link), or `"cover": false` for Instagram's own pick. Without photo hosting, the
-  cover is skipped and Instagram picks a frame. A posted Reel's cover can only be changed in the
+  (a public image link), or `"cover": false` for Instagram's own pick. If the cover can't be hosted
+  (photo hosting not set up, Google Drive login expired, Drive down, unreadable image), the Reel is
+  still posted and Instagram picks a frame; the output says so. Photos have no such fallback. A posted Reel's cover can only be changed in the
   Instagram app.
 - **AI label:** the API lets you set it on Reels only (`contains_synthetic_media` or
   `instagram.is_ai_generated`). For other types, add it in the app if needed.

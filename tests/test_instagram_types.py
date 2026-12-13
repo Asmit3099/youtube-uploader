@@ -304,6 +304,44 @@ class CoverTest(MediaCase):
         self.assertNotIn("cover_url", self.graph.creates[0])
         self.assertIn("skipped", out)
 
+    def expired_drive(self):
+        def boom(settings, interactive=False):
+            raise ConfigError("The Google Drive login has expired. Run:  uploader.bat login drive")
+        p = mock.patch.object(storage, "_drive_service", boom)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_reel_posts_without_cover_when_drive_login_expired(self):
+        self.expired_drive()
+        self.item("r", {"clip.mp4": b"\0" * 500, "thumbnail.jpg": (1280, 720)}, caption="Hi")
+        res, out = self.upload()
+        self.assertTrue(res[0].url, out)
+        self.assertEqual(self.graph.creates[0]["media_type"], "REELS")
+        self.assertNotIn("cover_url", self.graph.creates[0])
+        self.assertIn("Cover thumbnail.jpg skipped (Google Drive: The Google Drive login has expired", out)
+
+    def test_reel_posts_without_cover_when_drive_upload_fails(self):
+        self.drive.fail_create = FakeDriveError(500, "backendError")
+        self.item("r", {"clip.mp4": b"\0" * 500, "thumbnail.jpg": (1280, 720)}, caption="Hi")
+        res, out = self.upload()
+        self.assertTrue(res[0].url, out)
+        self.assertNotIn("cover_url", self.graph.creates[0])
+        self.assertEqual(self.drive.photos(), {})
+
+    def test_reel_posts_without_cover_when_thumbnail_is_unreadable(self):
+        self.item("r", {"clip.mp4": b"\0" * 500, "thumbnail.jpg": b"not an image"}, caption="Hi")
+        res, out = self.upload()
+        self.assertTrue(res[0].url, out)
+        self.assertNotIn("cover_url", self.graph.creates[0])
+        self.assertIn("could not read the image", out)
+
+    def test_photo_post_still_fails_when_drive_login_expired(self):
+        self.expired_drive()
+        self.item("p", {"pic.jpg": (1080, 1080)}, caption="Hi")
+        res, _ = self.upload()
+        self.assertIn("Google Drive login has expired", res[0].error)
+        self.assertEqual(self.graph.posts, [])
+
     def test_check_describes_the_cover(self):
         self.item("r", {"clip.mp4": b"0", "thumbnail.jpg": (1280, 720)}, caption="x")
         text = service.check(self.settings, library.find(self.settings, self.settings.resolve("instagram:rhea"), "r"))

@@ -18,6 +18,7 @@ import re
 import subprocess
 import tempfile
 import time
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -580,22 +581,37 @@ def upload(ctx: dict, item: MediaItem, reporter: Reporter, now: bool = False) ->
             for n, f in enumerate(job["images"], 1):
                 jpgs[f] = prepare_image(f, Path(tmp) / f"{n:02d}-{f.stem}.jpg",
                                         "story" if kind == "story" else "feed", job["fit"])
+            cover_only = bool(job["cover"]) and not jpgs
+
+            def skip_cover(why):
+                reporter.info(f"  Cover {job['cover'].name} skipped ({why}); Instagram picks a frame instead.")
+
             if job["cover"]:
-                if storage.configured(ctx["settings"]):
-                    jpgs[job["cover"]] = prepare_cover(job["cover"], Path(tmp) / "cover.jpg", job["cover_fit"])
-                    reporter.info(f"  Cover: {job['cover'].name}")
+                if not storage.configured(ctx["settings"]):
+                    skip_cover("photo hosting not set up")
                 else:
-                    reporter.info(f"  Cover {job['cover'].name} skipped: photo hosting not set up, Instagram picks a frame")
-            if jpgs:
-                store = storage.DriveHost.from_settings(ctx["settings"])
-                reporter.info(f"  Sharing {len(jpgs)} image(s) from Google Drive for Instagram to fetch...")
-                with store.hosted(list(jpgs.values())) as links:
-                    cid = _build(ctx, job, dict(zip(jpgs, links)), reporter)
-                    media_id = _publish(ctx, cid, job, reporter, now)
-                reporter.info("  Temporary images deleted from Google Drive")
-            else:
-                cid = _build(ctx, job, {}, reporter)
+                    try:
+                        jpgs[job["cover"]] = prepare_cover(job["cover"], Path(tmp) / "cover.jpg", job["cover_fit"])
+                        reporter.info(f"  Cover: {job['cover'].name}")
+                    except (subprocess.CalledProcessError, ValueError, OSError) as e:
+                        skip_cover(f"could not read the image: {e}")
+            with ExitStack() as stack:
+                links = {}
+                if jpgs:
+                    # Photos can't be posted without hosting, so a Drive problem fails them. A Reel only
+                    # loses its custom cover: an expired Drive login must never stop a video going out.
+                    try:
+                        store = storage.DriveHost.from_settings(ctx["settings"])
+                        reporter.info(f"  Sharing {len(jpgs)} image(s) from Google Drive for Instagram to fetch...")
+                        links = dict(zip(jpgs, stack.enter_context(store.hosted(list(jpgs.values())))))
+                    except (storage.StorageError, ConfigError) as e:
+                        if not cover_only:
+                            raise
+                        skip_cover(f"Google Drive: {e}")
+                cid = _build(ctx, job, links, reporter)
                 media_id = _publish(ctx, cid, job, reporter, now)
+            if links:
+                reporter.info("  Temporary images deleted from Google Drive")
     except ApiError as e:
         raise UploadError(str(e), limit_reached=e.code in LIMIT_CODES or "limit" in str(e).lower()) from None
     except (storage.StorageError, ConfigError) as e:
