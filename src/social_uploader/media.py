@@ -97,3 +97,28 @@ def prepare_image(src: Path, out: Path, kind: str = "feed", fit: str = "pad") ->
     subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(src), "-vf", ",".join(filters),
                     "-frames:v", "1", "-q:v", "2", str(out)], check=True)
     return out
+
+
+COVER_SIZE = (1080, 1920)   # Reel covers are 9:16
+
+
+def prepare_cover(src: Path, out: Path, fit: str = "blur") -> Path:
+    """Make a 1080x1920 JPEG Reel cover. A vertical image is just scaled. Anything else (e.g. a
+    1280x720 YouTube thumbnail) is shown whole over a blurred, enlarged copy of itself (fit="blur"),
+    or centre-cropped to 9:16 (fit="crop")."""
+    if fit not in ("blur", "crop"):
+        raise ValueError(f"cover_fit must be blur or crop, not {fit!r}")
+    w, h = image_size(src)
+    W, H = COVER_SIZE
+    if abs(w / h - W / H) < 0.02:
+        args = ["-vf", f"scale={W}:{H},format=yuvj420p"]
+    elif fit == "crop":
+        args = ["-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},format=yuvj420p"]
+    else:
+        args = ["-filter_complex",
+                f"[0]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},gblur=sigma=40,"
+                f"eq=brightness=-0.08[bg];[0]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
+                f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuvj420p"]
+    subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(src), *args,
+                    "-frames:v", "1", "-q:v", "2", str(out)], check=True)
+    return out

@@ -26,7 +26,7 @@ import requests
 from .. import storage
 from ..config import Account, ConfigError, Settings
 from ..library import MediaItem
-from ..media import feed_geometry, image_size, prepare_image
+from ..media import feed_geometry, image_size, prepare_cover, prepare_image
 from .base import Reporter, UploadError
 
 NAME = "instagram"
@@ -240,6 +240,27 @@ def media_files(folder: Path) -> list[Path]:
                   key=lambda p: p.name.lower())
 
 
+def cover_file(folder: Path, ig: dict) -> Path | None:
+    """The image to use as a Reel cover: instagram.cover (a file name, or false for none), else
+    cover.* (a vertical cover made for Instagram), else thumbnail.* (the YouTube thumbnail)."""
+    choice = ig.get("cover", True)
+    if choice is False:
+        return None
+    if isinstance(choice, str):
+        f = folder / choice
+        if not f.is_file():
+            raise ValueError(f"instagram.cover: {choice} not found in {folder.name}")
+        if f.suffix.lower() not in IMAGE_EXT:
+            raise ValueError(f"instagram.cover: {choice} is not a .jpg/.png/.webp image")
+        return f
+    for stem in ("cover", "thumbnail"):
+        found = sorted(p for p in folder.iterdir()
+                       if p.is_file() and p.stem.lower() == stem and p.suffix.lower() in IMAGE_EXT)
+        if found:
+            return found[0]
+    return None
+
+
 def _caption(folder: Path, meta: dict, ig: dict) -> tuple[str, str]:
     cap_file = folder / CAPTION_FILE
     if cap_file.exists():
@@ -316,11 +337,17 @@ def load_job(folder: Path) -> dict:
         params["caption"] = caption
     if collaborators and kind != "story":
         params["collaborators"] = json.dumps([c.lstrip("@") for c in collaborators])
+    cover = None
+    cover_fit = ig.get("cover_fit", "blur")
+    if cover_fit not in ("blur", "crop"):
+        raise ValueError("instagram.cover_fit must be blur or crop")
     if kind == "reel":
         if ig.get("cover_url"):
             params["cover_url"] = ig["cover_url"]
         elif ig.get("thumb_offset_ms") is not None:
             params["thumb_offset"] = str(int(ig["thumb_offset_ms"]))
+        else:
+            cover = cover_file(folder, ig)
         if ig.get("is_ai_generated", meta.get("contains_synthetic_media", False)):
             params["is_ai_generated"] = "true"
         if ig.get("share_to_feed") is False:
@@ -333,7 +360,7 @@ def load_job(folder: Path) -> dict:
         "video": videos[0] if kind == "reel" else None,
         "caption": caption, "caption_source": source, "hashtags": len(hashtags),
         "publish_at": _parse_time(ig["publish_at"] if "publish_at" in ig else meta.get("publish_at")),
-        "fit": fit, "alt_text": alt, "params": params,
+        "fit": fit, "alt_text": alt, "params": params, "cover": cover, "cover_fit": cover_fit,
         "ai_label": bool(ig.get("is_ai_generated", meta.get("contains_synthetic_media", False))),
     }
 
@@ -382,7 +409,20 @@ def describe(item: MediaItem, settings: Settings | None = None) -> str:
     lines.append(f"  post at:   {when}")
     p = j["params"]
     if j["type"] == "reel":
-        cover = p.get("cover_url") or (f"frame at {p['thumb_offset']} ms" if "thumb_offset" in p else "Instagram's default frame")
+        if j["cover"]:
+            cover = j["cover"].name
+            try:
+                w, h = image_size(j["cover"])
+                vertical = abs(w / h - 9 / 16) < 0.02
+                how = ("" if vertical else ", whole image on a blurred background" if j["cover_fit"] == "blur"
+                       else ", centre-cropped")
+                cover += f" ({w}x{h} -> 1080x1920{how}, via photo hosting)"
+            except (ValueError, ConfigError, OSError):
+                pass
+            if settings is not None and not storage.configured(settings):
+                cover += f"  - SKIPPED: photo hosting not set up, Instagram will pick a frame ({storage.setup_hint(settings).split('. ', 1)[1]})"
+        else:
+            cover = p.get("cover_url") or (f"frame at {p['thumb_offset']} ms" if "thumb_offset" in p else "Instagram's default frame")
         lines += [f"  cover:     {cover}", f"  AI label:  {'yes' if p.get('is_ai_generated') else 'no'}"]
     elif j["ai_label"]:
         lines.append("  AI label:  not available through the API for this type (Reels only)")
@@ -485,6 +525,8 @@ def _build(ctx, job, urls: dict[Path, str], reporter) -> str:
     """Create (and wait for) the container to publish; returns its id."""
     kind, p = job["type"], dict(job["params"])
     if kind == "reel":
+        if job["cover"] in urls:
+            p["cover_url"] = urls[job["cover"]]
         cid = _create_video(ctx, {**p, "media_type": "REELS"}, job["video"], reporter)
     elif kind == "story":
         f = job["files"][0]
@@ -513,14 +555,20 @@ def upload(ctx: dict, item: MediaItem, reporter: Reporter) -> dict:
             for n, f in enumerate(job["images"], 1):
                 jpgs[f] = prepare_image(f, Path(tmp) / f"{n:02d}-{f.stem}.jpg",
                                         "story" if kind == "story" else "feed", job["fit"])
+            if job["cover"]:
+                if storage.configured(ctx["settings"]):
+                    jpgs[job["cover"]] = prepare_cover(job["cover"], Path(tmp) / "cover.jpg", job["cover_fit"])
+                    reporter.info(f"  Cover: {job['cover'].name}")
+                else:
+                    reporter.info(f"  Cover {job['cover'].name} skipped: photo hosting not set up, Instagram picks a frame")
             if jpgs:
                 store = storage.DriveHost.from_settings(ctx["settings"])
-                reporter.info(f"  Sharing {len(jpgs)} photo(s) from Google Drive for Instagram to fetch...")
+                reporter.info(f"  Sharing {len(jpgs)} image(s) from Google Drive for Instagram to fetch...")
                 with store.hosted(list(jpgs.values())) as links:
                     cid = _build(ctx, job, dict(zip(jpgs, links)), reporter)
                     media_id = _call("POST", f"{ctx['api']}/{ctx['id']}/media_publish",
                                      data={"creation_id": cid, "access_token": ctx["token"]})["id"]
-                reporter.info("  Temporary photos deleted from Google Drive")
+                reporter.info("  Temporary images deleted from Google Drive")
             else:
                 cid = _build(ctx, job, {}, reporter)
                 media_id = _call("POST", f"{ctx['api']}/{ctx['id']}/media_publish",

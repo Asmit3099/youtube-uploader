@@ -83,7 +83,8 @@ part-11/
                           Instagram carousel several files posted in name order (01-a.jpg, 02-b.mp4)
   metadata.json           details (copy metadata.example.json)
   description.txt         optional: long YouTube description
-  thumbnail.jpg           optional: YouTube thumbnail
+  thumbnail.jpg           optional: YouTube thumbnail, also the default Instagram Reel cover
+  cover.jpg               optional: vertical 9:16 Instagram Reel cover (never used on YouTube)
   instagram_caption.txt   optional: Instagram caption (default: description with #shorts removed)
 ```
 

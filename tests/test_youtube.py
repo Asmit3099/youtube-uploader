@@ -25,6 +25,13 @@ class JobTest(ProjectCase):
             with self.assertRaises(ValueError, msg=meta):
                 youtube.load_job(d)
 
+    def test_instagram_cover_is_never_the_youtube_thumbnail(self):
+        d = self.make_item("youtube:coach", "c", {"title": "T"})
+        (d / "cover.jpg").write_bytes(b"0")
+        self.assertIsNone(youtube.load_job(d)["thumbnail"])
+        (d / "thumbnail.jpg").write_bytes(b"0")
+        self.assertEqual(youtube.load_job(d)["thumbnail"].name, "thumbnail.jpg")
+
     def test_not_logged_in_is_explained(self):
         acc = self.settings.resolve("youtube:second")
         self.assertIn("uploader login youtube:second", youtube.status(self.settings, acc))

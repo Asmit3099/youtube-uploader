@@ -1,3 +1,3 @@
 """Social Uploader: post videos to YouTube and Instagram from per-account queues."""
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"

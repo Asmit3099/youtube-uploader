@@ -9,7 +9,7 @@ from helpers import FakeDrive, FakeDriveError, FakeGraph, ProjectCase, make_imag
 
 from social_uploader import library, service, storage
 from social_uploader.config import ConfigError
-from social_uploader.media import feed_geometry, image_size, prepare_image
+from social_uploader.media import feed_geometry, image_size, prepare_cover, prepare_image
 from social_uploader.platforms import instagram
 from social_uploader.platforms.base import ConsoleReporter
 
@@ -251,6 +251,63 @@ class StageTest(MediaCase):
             library.stage(self.settings, [a, a], [self.settings.resolve("instagram:rhea")], as_type="story")
         with self.assertRaises(ConfigError):
             library.stage(self.settings, a, [self.settings.resolve("instagram:rhea")], as_type="carousel")
+
+
+
+class CoverTest(MediaCase):
+    def test_cover_choice(self):
+        d = self.item("both", {"v.mp4": b"0", "thumbnail.jpg": b"0", "cover.png": b"0"})
+        self.assertEqual(instagram.load_job(d)["cover"].name, "cover.png")          # vertical cover wins
+        d = self.item("thumb", {"v.mp4": b"0", "thumbnail.jpg": b"0"})
+        self.assertEqual(instagram.load_job(d)["cover"].name, "thumbnail.jpg")
+        d = self.item("none", {"v.mp4": b"0", "thumbnail.jpg": b"0"}, {"instagram": {"cover": False}})
+        self.assertIsNone(instagram.load_job(d)["cover"])
+        d = self.item("named", {"v.mp4": b"0", "art.jpg": b"0"}, {"instagram": {"type": "reel", "cover": "art.jpg"}})
+        self.assertEqual(instagram.load_job(d)["cover"].name, "art.jpg")
+        d = self.item("frame", {"v.mp4": b"0", "thumbnail.jpg": b"0"}, {"instagram": {"thumb_offset_ms": 500}})
+        j = instagram.load_job(d)
+        self.assertEqual((j["cover"], j["params"]["thumb_offset"]), (None, "500"))   # explicit frame wins
+        d = self.item("story", {"v.mp4": b"0", "thumbnail.jpg": b"0"}, {"instagram": {"type": "story"}})
+        self.assertIsNone(instagram.load_job(d)["cover"])                            # stories have no cover
+        with self.assertRaises(ValueError):
+            instagram.load_job(self.item("bad", {"v.mp4": b"0"}, {"instagram": {"cover": "nope.jpg"}}))
+
+    def test_prepare_cover_shapes(self):
+        wide = make_image(self.root / "yt.jpg", 1280, 720)
+        for fit in ("blur", "crop"):
+            out = prepare_cover(wide, self.root / f"c-{fit}.jpg", fit)
+            self.assertEqual(image_size(out), (1080, 1920))
+            self.assertEqual(out.read_bytes()[:3], b"\xff\xd8\xff")
+        tall = prepare_cover(make_image(self.root / "t.png", 720, 1280), self.root / "t.jpg")
+        self.assertEqual(image_size(tall), (1080, 1920))
+
+    def test_reel_uses_thumbnail_as_cover_via_drive(self):
+        self.item("r", {"clip.mp4": b"\0" * 500, "thumbnail.jpg": (1280, 720)}, caption="Hi")
+        res, out = self.upload()
+        self.assertTrue(res[0].url, out)
+        [create] = self.graph.creates
+        self.assertEqual(create["media_type"], "REELS")
+        self.assertTrue(create["cover_url"].startswith(self.drive.base + "/dl?id="))
+        self.assertNotIn("thumb_offset", create)
+        [cover] = self.graph.fetched
+        self.assertEqual((cover["field"], cover["jpeg"]), ("cover_url", True))
+        self.assertEqual(self.drive.photos(), {})                 # cover deleted from Drive after publishing
+        self.assertIn("Cover: thumbnail.jpg", out)
+
+    def test_reel_without_hosting_posts_with_default_frame(self):
+        storage.token_file(self.settings).unlink()
+        self.item("r", {"clip.mp4": b"\0" * 500, "thumbnail.jpg": (1280, 720)}, caption="Hi")
+        check = service.check(self.settings, library.find(self.settings, self.settings.resolve("instagram:rhea"), "r"))
+        self.assertIn("SKIPPED", check)
+        res, out = self.upload()
+        self.assertTrue(res[0].url, out)
+        self.assertNotIn("cover_url", self.graph.creates[0])
+        self.assertIn("skipped", out)
+
+    def test_check_describes_the_cover(self):
+        self.item("r", {"clip.mp4": b"0", "thumbnail.jpg": (1280, 720)}, caption="x")
+        text = service.check(self.settings, library.find(self.settings, self.settings.resolve("instagram:rhea"), "r"))
+        self.assertIn("cover:     thumbnail.jpg (1280x720 -> 1080x1920, whole image on a blurred background", text)
 
 
 if __name__ == "__main__":

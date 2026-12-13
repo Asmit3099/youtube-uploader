@@ -148,13 +148,16 @@ class FakeGraph:
                 host, rest = u.path.split("/v27.0/", 1)
                 igid, action = rest.split("/")
                 if action == "media":
-                    if "image_url" in f:  # like Instagram: download the photo now, fail if it isn't public
+                    for field in ("image_url", "cover_url"):  # like Instagram: download now, fail if not public
+                        if field not in f:
+                            continue
                         try:
-                            with urllib.request.urlopen(f["image_url"], timeout=10) as resp:
+                            with urllib.request.urlopen(f[field], timeout=10) as resp:
                                 data = resp.read()
                         except Exception:
                             return self.send(400, {"error": {"message": "Media download has failed.", "code": 9004}})
-                        fake.fetched.append({"url": f["image_url"], "bytes": len(data), "jpeg": data[:3] == b"\xff\xd8\xff"})
+                        fake.fetched.append({"field": field, "url": f[field], "bytes": len(data),
+                                             "jpeg": data[:3] == b"\xff\xd8\xff", "data": data})
                     if fake.transient_create:
                         fake.transient_create -= 1
                         return self.send(500, {"error": {"message": "temporary", "is_transient": True, "code": 2}})

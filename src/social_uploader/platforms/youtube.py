@@ -101,6 +101,8 @@ def load_job(folder: Path) -> dict:
         raise ValueError(f"No video file found in {folder}")
 
     thumb = folder / meta["thumbnail"] if meta.get("thumbnail") else _find_one(folder, IMAGE_EXT - {".webp"}, "thumbnail")
+    if thumb and not meta.get("thumbnail") and thumb.stem.lower() in ("cover", "source"):
+        thumb = None  # cover.* is the vertical Instagram cover; source.* the photo a Reel was made from
 
     desc_file = folder / "description.txt"
     description = desc_file.read_text(encoding="utf-8") if desc_file.exists() else meta.get("description", "")

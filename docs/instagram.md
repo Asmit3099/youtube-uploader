@@ -126,8 +126,15 @@ Or use the menu (`uploader.bat` → *Stage a file or folder*), or ask Claude:
 - **Photo shape (posts, carousels):** the feed allows 4:5 (portrait) to 1.91:1 (landscape). Photos
   outside that are padded with black bars by default, or centre-cropped with `"fit": "crop"`.
   Carousel slides are shown in the shape of the first one. Story photos are kept whole, up to 1080×1920.
-- **Reel cover:** Instagram picks a frame unless you set `instagram.thumb_offset_ms` or
-  `instagram.cover_url` (a public image URL). A local `thumbnail.jpg` isn't used.
+- **Reel cover:** the item's `cover.*` image if there is one, otherwise its `thumbnail.*` (the
+  YouTube thumbnail). It's turned into a 1080×1920 JPEG and hosted on Google Drive for the few
+  seconds Instagram needs, like a photo. A landscape thumbnail (e.g. 1280×720) is shown whole on a
+  blurred, enlarged copy of itself (`"cover_fit": "crop"` centre-crops instead, but usually cuts the
+  title). For the sharpest result, add a vertical 9:16 `cover.jpg` made for Instagram: YouTube never
+  uses it. Other options: `instagram.thumb_offset_ms` (a frame of the video), `instagram.cover_url`
+  (a public image link), or `"cover": false` for Instagram's own pick. Without photo hosting, the
+  cover is skipped and Instagram picks a frame. A posted Reel's cover can only be changed in the
+  Instagram app.
 - **AI label:** the API lets you set it on Reels only (`contains_synthetic_media` or
   `instagram.is_ai_generated`). For other types, add it in the app if needed.
 - **Limits:** 100 posts per account per 24 hours (a carousel counts as one). When an account hits it, that run
@@ -145,7 +152,8 @@ Or use the menu (`uploader.bat` → *Stage a file or folder*), or ask Claude:
   "collaborators": ["friend_username"],
   "alt_text": ["First photo described", "Second photo described"],
   "fit": "pad",
-  "thumb_offset_ms": 1500,
+  "cover": "cover.jpg",
+  "cover_fit": "blur",
   "share_to_feed": true,
   "is_ai_generated": true
 }
@@ -159,9 +167,11 @@ Or use the menu (`uploader.bat` → *Stage a file or folder*), or ask Claude:
 | `collaborators` | posts, Reels, carousels | up to 3 usernames to invite |
 | `alt_text` | photos | text for screen readers: a string for a post, a list in slide order for a carousel |
 | `fit` | photo posts, carousels | `pad` (default) or `crop` for photos outside the 4:5–1.91:1 range |
-| `thumb_offset_ms`, `cover_url` | Reels | cover frame, or a public cover image |
+| `cover` | Reels | cover image file in the folder (default: `cover.*`, else `thumbnail.*`), or `false` |
+| `cover_fit` | Reels | `blur` (default) or `crop`, for covers that aren't 9:16 |
+| `thumb_offset_ms`, `cover_url` | Reels | a video frame (ms), or a public image link, instead of a cover file |
 | `share_to_feed` | Reels | `false` = Reels tab only, not the profile grid |
 | `is_ai_generated` | Reels | AI label; defaults to `contains_synthetic_media` |
 
-Files named `thumbnail.*`, `source.*` or `cover.*` are never posted. They are the YouTube thumbnail,
+Files named `thumbnail.*`, `source.*` or `cover.*` are never posted as slides or photos. They are the YouTube thumbnail (also the default Reel cover),
 the photo a Reel was made from, and a cover image.
