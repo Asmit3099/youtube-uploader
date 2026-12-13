@@ -1,12 +1,12 @@
 # Registers the youtube-uploader MCP server with the Claude desktop app.
-# Run via setup_mcp.bat (double-click). Safe to run again.
+# Run via scripts\setup_mcp.bat (double-click). Safe to run again.
 #
 # Optional, for testing:  -ConfigDir <dir>[,<dir>...]  use these folders instead of the Claude ones
 #                         -ConfigOnly                 skip the pip install and server check
 param([string[]]$ConfigDir, [switch]$ConfigOnly)
 
 $ErrorActionPreference = 'Stop'
-$kit = Split-Path -Parent $MyInvocation.MyCommand.Path
+$kit = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)  # project root (this file is in scripts\)
 $py  = Join-Path $kit '.venv\Scripts\python.exe'
 $srv = Join-Path $kit 'mcp_server.py'
 $name = 'youtube-uploader'
@@ -14,7 +14,7 @@ $name = 'youtube-uploader'
 if (-not $ConfigOnly) {
   Write-Host "`n[1/3] Installing mcp into the project venv..." -ForegroundColor Cyan
   if (-not (Test-Path $py)) { throw "Venv Python not found: $py" }
-  & $py -m pip install --quiet "mcp>=1.2"
+  & $py -m pip install --quiet -r (Join-Path $kit "requirements.txt")
   if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
   Write-Host "[2/3] Checking the server loads..." -ForegroundColor Cyan

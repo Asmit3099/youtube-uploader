@@ -1,0 +1,232 @@
+"""MCP server: lets Claude list, check, stage and upload queue items.
+
+Targets are "platform:account", e.g. youtube:coach or instagram:rhea (platform alone = its default account).
+Uploads run in the background; poll job_status(job_id).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from . import library, service
+from .config import ConfigError, load_settings
+from .logging_setup import configure
+from .platforms.base import Reporter
+
+try:  # mcp >= 2.x
+    from mcp.server import MCPServer as _Server
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as _Server
+
+mcp = _Server("youtube-uploader")
+_jobs: dict[str, dict] = {}
+_lock = threading.Lock()  # one upload at a time
+
+
+def _settings():
+    s = load_settings()
+    configure(s)
+    return s
+
+
+class _JobReporter(Reporter):
+    def __init__(self, job):
+        self.job = job
+
+    def info(self, message):
+        super().info(message)
+        self.job["log"] += [line for line in message.splitlines() if line.strip()]
+
+    def progress(self, label, percent):
+        line = f"  {label}... {percent}%"
+        log = self.job["log"]
+        if log and log[-1].lstrip().startswith(f"{label}..."):
+            log[-1] = line
+        else:
+            log.append(line)
+
+
+def _error(e: Exception) -> str:
+    return f"ERROR: {e}"
+
+
+@mcp.tool()
+def list_accounts(online: bool = False) -> str:
+    """List configured accounts per platform (e.g. youtube:coach, instagram:rhea) with their identity,
+    login status and how many items are pending / uploaded. online=True also checks each login live."""
+    try:
+        rows = service.overview(_settings(), online=online)
+    except ConfigError as e:
+        return _error(e)
+    return "\n".join(f"{r['account']}{' (default)' if r['default'] else ''}  {r['handle']}  "
+                     f"pending {r['pending']}, uploaded {r['uploaded']}  - {r['status']}" for r in rows)
+
+
+@mcp.tool()
+def list_media(target: str = "", status: str = "pending") -> str:
+    """List queue items. target: "" (all accounts), a platform ("instagram") or "platform:account".
+    status: pending, uploaded or all."""
+    try:
+        s = _settings()
+        if not target:
+            accounts = s.all_accounts()
+        elif ":" not in target and target.lower() in s.accounts:
+            accounts = list(s.accounts[target.lower()].values())
+        else:
+            accounts = [s.resolve(target)]
+        out = []
+        for a in accounts:
+            its = library.items(s, a, None if status == "all" else status)
+            out.append(f"{a.key} ({a.handle}) - {status}: {len(its)}")
+            out += [f"  {'✓' if i.status == 'uploaded' else '•'} {i.name}" + (f"  →  {i.url}" if i.url else "")
+                    for i in its]
+        return f"Media root: {s.media_root}\n" + "\n".join(out)
+    except ConfigError as e:
+        return _error(e)
+
+
+@mcp.tool()
+def check_media(target: str, item: str = "") -> str:
+    """Dry run: validate one item (or all pending items when item is empty) for a target such as
+    youtube:coach. Shows title/caption, schedule, cover and AI label. Uploads nothing."""
+    try:
+        s = _settings()
+        account = s.resolve(target)
+        its = service.resolve_items(s, account, [item] if item else None)
+    except ConfigError as e:
+        return _error(e)
+    if not its:
+        return f"Nothing pending in {account.key}."
+    out = []
+    for i in its:
+        try:
+            out.append(service.check(s, i))
+        except (ValueError, OSError) as e:
+            out.append(f"✗ {i.name}: {e}")
+    return "\n\n".join(out)
+
+
+@mcp.tool()
+def upload_media(target: str, items: list[str] | None = None, all_pending: bool = False,
+                 force: bool = False, now: bool = False) -> str:
+    """Upload queue items to one account in the background; returns a job id for job_status.
+    Uploads are public or scheduled according to each item's metadata: confirm with the user first.
+
+    target: "youtube:coach", "instagram:rhea", ... items: item folder names (or unique prefixes).
+    all_pending: upload every pending item instead of naming them.
+    force: upload again even if already uploaded. now: Instagram only - ignore publish_at and post now.
+    Finished items move from pending/ to uploaded/."""
+    try:
+        s = _settings()
+        account = s.resolve(target)
+        if not items and not all_pending:
+            return "ERROR: name the items to upload, or set all_pending=true."
+        its = service.resolve_items(s, account, items or None)
+    except ConfigError as e:
+        return _error(e)
+    if not its:
+        return f"Nothing pending in {account.key}."
+    job_id = uuid.uuid4().hex[:8]
+    job = _jobs[job_id] = {"state": "queued", "target": account.key, "log": [], "results": [],
+                           "started_at": datetime.now().isoformat(timespec="seconds")}
+
+    def run():
+        with _lock:
+            job["state"] = "running"
+            try:
+                service.upload_items(s, account, its, force=force, now=now, reporter=_JobReporter(job),
+                                     on_result=job["results"].append)
+                job["state"] = "done"
+            except Exception as e:  # noqa: BLE001 - surface anything to the job log
+                job["state"] = "failed"
+                job["log"].append(f"FAILED: {e}")
+            finally:
+                job["finished_at"] = datetime.now().isoformat(timespec="seconds")
+
+    threading.Thread(target=run, daemon=True).start()
+    time.sleep(2)
+    return f"Upload started for {len(its)} item(s). job_id={job_id}\n" + job_status(job_id)
+
+
+@mcp.tool()
+def job_status(job_id: str) -> str:
+    """Progress and results of an upload job started by upload_media."""
+    job = _jobs.get(job_id)
+    if not job:
+        return f"No job {job_id} (jobs are forgotten when the app restarts; check list_media with status=uploaded)."
+    out = [f"state: {job['state']}  target: {job['target']}"] + job["log"][-15:]
+    for r in job["results"]:
+        out.append(f"RESULT {r['item']}: " + (r.get("url") or ("ERROR " + r["error"] if r.get("error") else r.get("skipped", ""))))
+    return "\n".join(out)
+
+
+@mcp.tool()
+def stage_media(source_path: str, targets: list[str], name: str = "", copy: bool = False) -> str:
+    """Put an existing folder, video file or image into the pending queue of one or more accounts
+    (e.g. targets=["instagram:rhea", "youtube:coach"]). Videos are hard-linked (no extra space) unless copy=True.
+    Images become a 6-second vertical video. source_path: absolute Windows path."""
+    try:
+        s = _settings()
+        staged = library.stage(s, Path(source_path), [s.resolve(t) for t in targets], name=name or None, copy=copy)
+    except (ConfigError, OSError) as e:
+        return _error(e)
+    return "\n".join(f"✓ {i.account.key}: {i.path}" for i in staged)
+
+
+@mcp.tool()
+def prepare_media(target: str, video_path: str, title: str, description: str = "", instagram_caption: str = "",
+                  tags: list[str] | None = None, privacy: str = "private", publish_at: str = "",
+                  playlist: str = "", category: str = "22", made_for_kids: bool = False,
+                  notify_subscribers: bool = True, language: str = "", contains_synthetic_media: bool = False,
+                  thumbnail_path: str = "", name: str = "", move_files: bool = False) -> str:
+    """Create a ready-to-upload item in an account's pending queue from a video file plus details.
+
+    target: "youtube:coach", "instagram:rhea", ... video_path / thumbnail_path: absolute paths on this computer.
+    privacy (YouTube): public | unlisted | private. publish_at: ISO time with timezone (YouTube schedules it;
+    Instagram posts at/after it). instagram_caption: caption for Instagram (default: description).
+    Returns the item name and a dry-run check."""
+    try:
+        s = _settings()
+        account = s.resolve(target)
+        src = Path(video_path).expanduser()
+        if not src.is_file():
+            return f"ERROR: video not found: {src}"
+        item_name = library.slug(name or title)
+        dest = s.queue_dir(account, "pending") / item_name
+        if dest.exists():
+            dest = dest.with_name(f"{item_name}-{datetime.now():%Y%m%d-%H%M%S}")
+        dest.mkdir(parents=True)
+        (shutil.move if move_files else shutil.copy2)(str(src), str(dest / src.name))
+        if thumbnail_path:
+            t = Path(thumbnail_path).expanduser()
+            if not t.is_file():
+                return f"ERROR: thumbnail not found: {t}"
+            shutil.copy2(t, dest / ("thumbnail" + t.suffix.lower()))
+        meta = {"title": title, "tags": tags or [], "category": category, "privacy": privacy,
+                "publish_at": publish_at, "playlist": playlist, "made_for_kids": made_for_kids,
+                "notify_subscribers": notify_subscribers, "contains_synthetic_media": contains_synthetic_media}
+        if language:
+            meta["language"] = language
+        (dest / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        if description:
+            (dest / "description.txt").write_text(description, encoding="utf-8")
+        if instagram_caption:
+            (dest / "instagram_caption.txt").write_text(instagram_caption, encoding="utf-8")
+        item = library.MediaItem(account, "pending", dest)
+        return f"Prepared {account.key} / {dest.name}\n\n" + service.check(s, item)
+    except (ConfigError, ValueError, OSError) as e:
+        return _error(e)
+
+
+def main():
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,11 +1,38 @@
-# Secrets
+# ---------------------------------------------------------------- secrets
+.env
+.env.*
+!.env.example
+secrets/
+config/accounts.toml
 client_secret.json
 token.json
 instagram_token.json
+instagram_token.txt
+*.token.json
 
+# ---------------------------------------------------------------- media, captions, receipts
+media/
+videos/
+instagram_posts/
+archive/
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.m4v
 
-videos
-# Python
+# ---------------------------------------------------------------- runtime
+logs/
+*.log
+upload_log.txt
+
+# ---------------------------------------------------------------- Python
 .venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
