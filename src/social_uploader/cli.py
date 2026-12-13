@@ -22,7 +22,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import __version__, library, platforms, service, storage
+from . import __version__, library, platforms, scheduler, service, storage
 from .config import PLATFORMS, ConfigError, Settings, load_settings
 from .logging_setup import configure
 from .platforms.base import ConsoleReporter
@@ -107,6 +107,43 @@ def cmd_upload(settings: Settings, args) -> int:
     failed = sum(1 for r in results if r.error)
     print(f"\nDone: {ok} uploaded, {failed} failed, {len(results) - ok - failed} skipped.")
     return 1 if failed else 0
+
+
+def cmd_due(settings: Settings, args) -> int:
+    from datetime import datetime
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        if args.quiet and not scheduler.due_items(settings):
+            return 0
+        print(f"[{stamp}] posting scheduled Instagram items" + (" (dry run)" if args.dry_run else ""))
+        results = scheduler.run_due(settings, ConsoleReporter(), dry_run=args.dry_run)
+    except scheduler.Busy as e:
+        print(f"[{stamp}] skipped: {e}")
+        return 0
+    if not results and not args.dry_run:
+        print("Nothing due.")
+    return 1 if any(r.error for r in results) else 0
+
+
+def cmd_schedule(settings: Settings, args) -> int:
+    try:
+        if args.action == "on":
+            nxt = scheduler.enable(settings)
+            print(f"✓ Windows will run `uploader due` every {scheduler.EVERY_MINUTES} minutes in the background "
+                  f"(next: {nxt}).\n  Posts go out while you're logged in and the PC is awake. Log: logs/scheduler.log")
+        elif args.action == "off":
+            print("✓ Background scheduling turned off." if scheduler.disable() else "It was already off.")
+    except RuntimeError as e:
+        print(f"✗ {e}")
+        return 1
+    if args.action == "status":
+        st = scheduler.task_status()
+        print(f"Background scheduling: {'on (next check: ' + st + ')' if st else 'off  (turn on: uploader schedule on)'}")
+        rows = scheduler.upcoming(settings)
+        print("Scheduled Instagram posts:" if rows else "No Instagram posts scheduled.")
+        for name, when in rows:
+            print(f"  {when.astimezone():%Y-%m-%d %H:%M}  {name}")
+    return 0
 
 
 def cmd_stage(settings: Settings, args) -> int:
@@ -224,6 +261,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--copy", action="store_true", help="copy the video instead of hard-linking it")
     s.add_argument("--seconds", type=int, default=6, help="photo -> video length (YouTube, or --as reel)")
     s.set_defaults(func=cmd_stage)
+
+    s = sub.add_parser("due", help="post the scheduled Instagram items whose time has come")
+    s.add_argument("--dry-run", action="store_true", help="only list what would be posted")
+    s.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
+    s.set_defaults(func=cmd_due)
+
+    s = sub.add_parser("schedule", help="background posting of scheduled Instagram items: on, off, status")
+    s.add_argument("action", nargs="?", choices=["on", "off", "status"], default="status")
+    s.set_defaults(func=cmd_schedule)
 
     s = sub.add_parser("login", help="YouTube: browser login; Instagram: check the token; drive: Google Drive login")
     s.add_argument("target", nargs="?")

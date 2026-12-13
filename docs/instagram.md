@@ -118,9 +118,9 @@ uploader.bat upload instagram:rhea --all      # everything pending that's due
 Or use the menu (`uploader.bat` → *Stage a file or folder*), or ask Claude:
 *"Make a carousel for instagram:rhea from these three files"* or *"Post this as a story on instagram:coach"*.
 
-- **When:** Instagram posts go public straight away and the API can't schedule them. An item with a future
-  `publish_at` is skipped until it's due: run `upload ... --all` at or after that time, or add
-  `--now` to post immediately. This applies to stories too, which disappear after 24 hours as usual.
+- **When:** the API can't schedule, so the uploader does it from this PC (see
+  [Scheduled posts](#scheduled-posts)). Without a `publish_at` an item goes live as soon as you
+  upload it; `--now` posts a scheduled item straight away. Stories still disappear after 24 hours.
 - **Caption** (not stories): `instagram_caption.txt`, else `instagram.caption` in metadata.json, else
   the YouTube description with `#shorts` removed. Max 2,200 characters, 30 hashtags, 20 @mentions.
 - **Photo shape (posts, carousels):** the feed allows 4:5 (portrait) to 1.91:1 (landscape). Photos
@@ -141,6 +141,32 @@ Or use the menu (`uploader.bat` → *Stage a file or folder*), or ask Claude:
   stops for that account and the rest stay in `pending/`.
 - **App Review:** Meta may require it before posting for accounts with no role on the app. Posting
   to your own accounts usually works without it. If not, the error says so.
+
+## Scheduled posts
+
+Give the item an Instagram time in `metadata.json`:
+
+```json
+{ "instagram": { "publish_at": "2026-12-22T18:15:00+05:30" } }
+```
+
+`uploader.bat due` then posts every Instagram item whose time has come. It uploads up to 10 minutes
+early and keeps the post as a ready, unpublished draft, then publishes on the minute. Turn on
+background posting once, and Windows runs `due` every 5 minutes, with no window:
+
+```powershell
+uploader.bat schedule on       # or: off
+uploader.bat schedule status   # on/off, and every scheduled Instagram post
+uploader.bat due --dry-run     # what would go out right now
+```
+
+- Only items with their own `instagram.publish_at` are posted this way. An item staged from YouTube
+  keeps YouTube's `publish_at` as its earliest time, but it isn't posted until you upload it yourself
+  or give it an Instagram time.
+- The PC must be on, awake and logged in at that time. If it isn't, the post goes out at the next
+  check after it wakes, so it's late, not lost.
+- Log: `logs/scheduler.log`. Only one run posts at a time, so a slow upload is never started twice.
+- A failed post stays in `pending/` and is tried again at the next check (every 5 minutes).
 
 ## Settings in metadata.json
 
@@ -163,7 +189,7 @@ Or use the menu (`uploader.bat` → *Stage a file or folder*), or ask Claude:
 |---|---|---|
 | `type` | all | `reel`, `post`, `carousel` or `story` |
 | `caption` | all but stories | the caption (or put it in `instagram_caption.txt`) |
-| `publish_at` | all | not posted before this time; defaults to the top-level (YouTube) `publish_at` |
+| `publish_at` | all | goes live at this time ([Scheduled posts](#scheduled-posts)); defaults to the top-level (YouTube) `publish_at` |
 | `collaborators` | posts, Reels, carousels | up to 3 usernames to invite |
 | `alt_text` | photos | text for screen readers: a string for a post, a list in slide order for a carousel |
 | `fit` | photo posts, carousels | `pad` (default) or `crop` for photos outside the 4:5–1.91:1 range |

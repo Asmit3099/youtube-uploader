@@ -78,6 +78,8 @@ uploader.bat stage poster.jpg --to instagram:rhea --as story                 # I
 uploader.bat check youtube:coach ep5               # dry run: title/caption, schedule, cover - uploads nothing
 uploader.bat upload youtube:coach ep5              # upload one (asks first)
 uploader.bat upload instagram:rhea --all           # everything pending that's due
+uploader.bat schedule on                           # post Instagram items at their instagram.publish_at
+uploader.bat schedule status                       # what's scheduled on Instagram
 ```
 
 An item is a folder: the video plus `metadata.json`, `description.txt`, `thumbnail.jpg` and/or

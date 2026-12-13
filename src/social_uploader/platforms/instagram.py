@@ -360,15 +360,25 @@ def load_job(folder: Path) -> dict:
         "video": videos[0] if kind == "reel" else None,
         "caption": caption, "caption_source": source, "hashtags": len(hashtags),
         "publish_at": _parse_time(ig["publish_at"] if "publish_at" in ig else meta.get("publish_at")),
+        "scheduled": bool(ig.get("publish_at")),
         "fit": fit, "alt_text": alt, "params": params, "cover": cover, "cover_fit": cover_fit,
         "ai_label": bool(ig.get("is_ai_generated", meta.get("contains_synthetic_media", False))),
     }
 
 
+PREPARE_AHEAD = timedelta(minutes=10)
+
+
 def is_due(item: MediaItem) -> bool:
-    """The Instagram API can't schedule: an item is posted only once its publish time has come."""
+    """The Instagram API can't schedule. An item with a publish time is uploaded from PREPARE_AHEAD
+    before it, kept as a ready container, and published on the minute (see _publish)."""
     p = load_job(item.path)["publish_at"]
-    return p is None or p <= _now()
+    return p is None or p - PREPARE_AHEAD <= _now()
+
+
+def is_scheduled(item: MediaItem) -> bool:
+    """Only items given an Instagram time of their own (instagram.publish_at) are posted by `uploader due`."""
+    return load_job(item.path)["scheduled"]
 
 
 def describe(item: MediaItem, settings: Settings | None = None) -> str:
@@ -378,7 +388,11 @@ def describe(item: MediaItem, settings: Settings | None = None) -> str:
         raise ValueError(f"This {j['type']} has photos. {storage.setup_hint(settings)}")
     when = "now" if j["publish_at"] is None else j["publish_at"].isoformat()
     if j["publish_at"] and j["publish_at"] > _now():
-        when += "  (not due yet - skipped until then)"
+        start = (j["publish_at"] - PREPARE_AHEAD).astimezone()
+        when += (f"  (not due yet: uploads from {start:%H:%M}, goes live on time)" if start > _now()
+                 else "  (due: uploads now, goes live on time)")
+        if not j["scheduled"]:
+            when += "\n             time comes from the YouTube metadata; set instagram.publish_at for `uploader due`"
 
     def size(f):
         return f"{f.stat().st_size / 1_048_576:.1f} MB"
@@ -544,7 +558,18 @@ def _build(ctx, job, urls: dict[Path, str], reporter) -> str:
     return cid
 
 
-def upload(ctx: dict, item: MediaItem, reporter: Reporter) -> dict:
+def _publish(ctx, cid, job, reporter, now=False) -> str:
+    """Publish a ready container, first waiting for the item's publish time (unless now)."""
+    when = job["publish_at"]
+    if when and not now and when > _now():
+        reporter.info(f"  Ready. Going live at {when.astimezone():%H:%M:%S}...")
+        while (left := (when - _now()).total_seconds()) > 0:
+            time.sleep(min(left, 15))
+    return _call("POST", f"{ctx['api']}/{ctx['id']}/media_publish",
+                 data={"creation_id": cid, "access_token": ctx["token"]})["id"]
+
+
+def upload(ctx: dict, item: MediaItem, reporter: Reporter, now: bool = False) -> dict:
     job = load_job(item.path)
     kind = job["type"]
     reporter.info(f"\n▶ {item.name}  →  Instagram {kind} on @{ctx['username']} ({item.account.key})")
@@ -566,13 +591,11 @@ def upload(ctx: dict, item: MediaItem, reporter: Reporter) -> dict:
                 reporter.info(f"  Sharing {len(jpgs)} image(s) from Google Drive for Instagram to fetch...")
                 with store.hosted(list(jpgs.values())) as links:
                     cid = _build(ctx, job, dict(zip(jpgs, links)), reporter)
-                    media_id = _call("POST", f"{ctx['api']}/{ctx['id']}/media_publish",
-                                     data={"creation_id": cid, "access_token": ctx["token"]})["id"]
+                    media_id = _publish(ctx, cid, job, reporter, now)
                 reporter.info("  Temporary images deleted from Google Drive")
             else:
                 cid = _build(ctx, job, {}, reporter)
-                media_id = _call("POST", f"{ctx['api']}/{ctx['id']}/media_publish",
-                                 data={"creation_id": cid, "access_token": ctx["token"]})["id"]
+                media_id = _publish(ctx, cid, job, reporter, now)
     except ApiError as e:
         raise UploadError(str(e), limit_reached=e.code in LIMIT_CODES or "limit" in str(e).lower()) from None
     except (storage.StorageError, ConfigError) as e:

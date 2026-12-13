@@ -226,7 +226,7 @@ def _find_or_create_playlist(yt, name, privacy, reporter):
     return res["id"]
 
 
-def upload(yt, item: MediaItem, reporter: Reporter) -> dict:
+def upload(yt, item: MediaItem, reporter: Reporter, now: bool = False) -> dict:  # now: YouTube schedules itself
     _, _, _, _, HttpError, MediaFileUpload = _google()
     job = load_job(item.path)
     v = job["video"]

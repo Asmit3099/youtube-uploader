@@ -44,7 +44,7 @@ class UploadFlowTest(ProjectCase):
         super().setUp()
         self.uploaded = []
 
-        def fake_upload(yt, item, reporter):
+        def fake_upload(yt, item, reporter, now=False):
             if item.name == "limit":
                 raise UploadError("uploadLimitExceeded", limit_reached=True)
             self.uploaded.append((yt, item.account.key, item.name))

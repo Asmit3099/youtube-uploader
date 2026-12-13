@@ -89,7 +89,7 @@ def upload_items(settings: Settings, account: Account, items: list[MediaItem], *
         try:
             if session is None:
                 session = p.connect(settings, account, interactive=interactive)
-            receipt = p.upload(session, item, reporter)
+            receipt = p.upload(session, item, reporter, now=now)
         except UploadError as e:
             reporter.info(f"  ✗ {item.name}: {e}")
             done(Result(item.name, account.key, error=str(e)))
