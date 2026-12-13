@@ -28,6 +28,7 @@ class InstagramCase(ProjectCase):
         f = self.fake
         f.posts.clear(); f.creates.clear(); f.uploads.clear(); f.limit_for.clear(); f.fail_status_for.clear()
         f.transient_create = 0
+        f.fail_uploads = 0
         p = mock.patch.object(instagram.time, "sleep", lambda s: None)
         p.start()
         self.addCleanup(p.stop)
@@ -126,6 +127,22 @@ class UploadTest(InstagramCase):
         results, out = self.run_upload("instagram:rhea")
         self.assertTrue(results[0].url)
         self.assertIn("retrying", out)
+
+    def test_rejected_upload_retries_with_a_fresh_container(self):
+        self.fake.fail_uploads = 1
+        self.make_item("instagram:rhea", "flaky", caption="x")
+        results, out = self.run_upload("instagram:rhea")
+        self.assertTrue(results[0].url, out)
+        self.assertIn("starting a fresh upload", out)
+        self.assertEqual(len(self.fake.creates), 2)          # second container used
+        self.assertEqual(len(self.fake.uploads), 1)
+
+    def test_upload_gives_up_after_three_rejections(self):
+        self.fake.fail_uploads = 3
+        self.make_item("instagram:rhea", "broken", caption="x")
+        results, _ = self.run_upload("instagram:rhea")
+        self.assertIn("Request processing failed", results[0].error)
+        self.assertEqual((len(self.fake.creates), self.fake.posts), (3, []))
 
     def test_receipt_in_pending_is_skipped_and_moved(self):
         d = self.make_item("instagram:rhea", "already", caption="x")

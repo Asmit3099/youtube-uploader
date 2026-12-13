@@ -419,24 +419,36 @@ def _create(ctx, params, reporter, what="Create post") -> dict:
                                 data={**params, "access_token": ctx["token"]}), what, reporter)
 
 
-def _create_video(ctx, params, video: Path, reporter, label="Uploading") -> str:
-    """Resumable upload: create the container, then send the file straight from disk."""
-    container = _create(ctx, {**params, "upload_type": "resumable"}, reporter)
-    cid = container["id"]
-    uri = container.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{ctx['api'].rsplit('/', 1)[1]}/{cid}"
+UPLOAD_ATTEMPTS = 3
 
-    def send():
+
+def _create_video(ctx, params, video: Path, reporter, label="Uploading") -> str:
+    """Resumable upload: create the container, then send the file straight from disk.
+
+    Instagram's upload server sometimes rejects a good file ("Request processing failed"). A container
+    whose upload failed can't be reused reliably, so each retry starts with a fresh container."""
+    for attempt in range(1, UPLOAD_ATTEMPTS + 1):
+        container = _create(ctx, {**params, "upload_type": "resumable"}, reporter)
+        cid = container["id"]
+        uri = container.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{ctx['api'].rsplit('/', 1)[1]}/{cid}"
         pf = _ProgressFile(video, reporter, label)
         try:
-            return _call("POST", uri, body=pf, timeout=(15, 600), headers={
+            res = _call("POST", uri, body=pf, timeout=(15, 600), headers={
                 "Authorization": f"OAuth {ctx['token']}", "offset": "0", "file_size": str(pf.size)})
+            if isinstance(res, dict) and res.get("success") is False:
+                raise ApiError(f"Upload failed: {res.get('message', res)}", transient=True)
+        except ApiError as e:
+            if attempt == UPLOAD_ATTEMPTS or e.code in LIMIT_CODES:
+                raise
+            wait = 10 * attempt
+            reporter.info(f"  Upload attempt {attempt} failed ({e}); starting a fresh upload in {wait}s...")
+            time.sleep(wait)
+            continue
         finally:
             pf.close()
-    res = _retry(send, "Upload", reporter)
-    reporter.progress(label, 100)
-    if isinstance(res, dict) and res.get("success") is False:
-        raise ApiError(f"Upload failed: {res.get('message', res)}")
-    return cid
+        reporter.progress(label, 100)
+        return cid
+    raise AssertionError("unreachable")
 
 
 def _wait(ctx, cid, reporter):

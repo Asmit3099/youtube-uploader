@@ -87,6 +87,7 @@ class FakeGraph:
         self.fail_status_for: set[str] = set()      # ig ids whose processing ends in ERROR
         self.transient_create = 0                   # number of 500s to return before creating
         self.fetched: list[dict] = []               # photos Instagram downloaded from image_url
+        self.fail_uploads = 0                       # number of uploads to reject like rupload does
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -135,6 +136,10 @@ class FakeGraph:
                 u = urlparse(self.path)
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 if u.path.startswith("/rupload/"):
+                    if fake.fail_uploads:
+                        fake.fail_uploads -= 1
+                        return self.send(400, {"debug_info": {"retriable": False, "type": "ProcessingFailedError",
+                                                              "message": "Request processing failed"}})
                     fake.uploads.append({"bytes": len(body), "offset": self.headers.get("offset"),
                                          "file_size": self.headers.get("file_size"),
                                          "auth": self.headers.get("Authorization")})
