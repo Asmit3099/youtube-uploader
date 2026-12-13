@@ -8,6 +8,7 @@
     uploader stage SOURCE... --to TARGET ...  put a folder, video, photo(s) into account queues
                     [--as reel|post|carousel|story]   (several files = Instagram carousel)
     uploader login TARGET                     YouTube: browser login. Instagram: check the token
+    uploader login drive                      Google Drive login (photo hosting for Instagram photos)
     uploader doctor [--online]                check configuration, secrets and folders
     uploader init                             create the queue folders
 
@@ -125,6 +126,13 @@ def cmd_stage(settings: Settings, args) -> int:
 
 
 def cmd_login(settings: Settings, args) -> int:
+    if (args.target or "").lower() in ("drive", "google-drive", "gdrive"):
+        print("Opening your browser: log in with the Google account whose Drive should host the photos.")
+        print("The uploader only gets access to files it creates itself (drive.file).")
+        email = storage.login(settings)
+        print(f"✓ Google Drive connected: {email}. Token saved to {storage.token_file(settings)}")
+        print("Check it end to end with:  uploader.bat doctor --online")
+        return 0
     for account in _accounts_for(settings, args.target):
         if account.platform == "youtube":
             yt = platforms.youtube.connect(settings, account, interactive=True)
@@ -159,7 +167,7 @@ def cmd_doctor(settings: Settings, args) -> int:
     if settings.accounts.get("instagram"):
         st = storage.status(settings, args.online)
         print(f"  {'✓' if not st.startswith(('not set up', 'problem')) else '·' if st.startswith('not set up') else '✗'} "
-              f"photo hosting (R2): {st}")
+              f"photo hosting (Google Drive): {st}")
         problems += st.startswith("problem")
     for a in settings.all_accounts():
         st = platforms.get(a.platform).status(settings, a, args.online)
@@ -217,7 +225,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--seconds", type=int, default=6, help="photo -> video length (YouTube, or --as reel)")
     s.set_defaults(func=cmd_stage)
 
-    s = sub.add_parser("login", help="YouTube: browser login; Instagram: check which accounts the token reaches")
+    s = sub.add_parser("login", help="YouTube: browser login; Instagram: check the token; drive: Google Drive login")
     s.add_argument("target", nargs="?")
     s.set_defaults(func=cmd_login)
 

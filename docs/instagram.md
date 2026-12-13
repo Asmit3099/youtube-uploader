@@ -7,7 +7,7 @@ Publishes item folders through Instagram's official API, to as many accounts as 
 | Type | What goes in the item folder | Notes |
 |---|---|---|
 | **Reel** | one `.mp4`/`.mov` video | shows in the Reels tab and the profile grid. Every feed video is a Reel now |
-| **Photo post** | one photo (`.jpg`, `.png`, `.webp`) | needs [photo hosting](#photo-hosting-cloudflare-r2) |
+| **Photo post** | one photo (`.jpg`, `.png`, `.webp`) | needs [photo hosting](#photo-hosting-google-drive) |
 | **Carousel** | 2–20 photos and/or videos, posted in file-name order (`01-…`, `02-…`) | one caption for the whole carousel. Photos need photo hosting |
 | **Story** | one photo or video | no caption, stickers, links or music through the API. A photo needs photo hosting |
 
@@ -51,51 +51,46 @@ username is among them. `uploader.bat accounts --online` also shows the posting 
 
 Never paste a token into a chat: it can post to your accounts.
 
-## Photo hosting (Cloudflare R2)
+## Photo hosting (Google Drive)
 
 Instagram's API takes videos straight from your computer, but photos only as a public web link
 that Instagram downloads. So for each photo the uploader:
 1. converts it to JPEG (the only photo format the API accepts) and fits it to the feed's allowed
    shape,
-2. puts it in your R2 bucket under a random, unguessable name (`ig-temp/<random>/…`),
-3. gives Instagram the link, publishes, and **deletes the photo from R2 straight away**, even if
-   posting failed.
+2. uploads it to a folder in your Google Drive (*Social Uploader - temporary photos*) and shares
+   that one file as "anyone with the link can view",
+3. gives Instagram the direct link, publishes, and **deletes the file from Drive straight away**,
+   even if posting failed.
 
-A photo is public only for the few seconds this takes. Videos never go to R2.
+A photo is public only for the few seconds this takes. Videos never go to Drive.
 
-### Set it up once (about 10 minutes)
+The uploader asks only for the `drive.file` permission, so it can see and change **only the files it
+created itself**, nothing else in your Drive.
 
-1. **Turn on R2.** Log in at https://dash.cloudflare.com → **R2 Object Storage**. Cloudflare asks for a
-   payment method before turning on R2, even on the free plan (10 GB free a month; this use stays
-   far below it).
-2. **Create a bucket**, e.g. `ig-uploads` (location: Automatic).
-3. **Make it public.** Open the bucket → **Settings** → **Public access** → **R2.dev subdomain** →
-   **Allow**. Copy the URL it shows (`https://pub-….r2.dev`). You can connect a custom domain
-   instead; then use that URL.
-4. **Create an API token.** Go to R2 → **Manage API tokens** (or **API** → *Manage API tokens*) →
-   **Create API token**:
-   - Permissions: **Object Read & Write**.
-   - Specify bucket: only `ig-uploads`.
-   
-   Copy the **Access Key ID** and **Secret Access Key**. Cloudflare shows the secret only once.
-   Your **Account ID** is on the R2 overview page.
-5. **Optional safety net:** bucket → **Settings** → **Object lifecycle rules** → add a rule to
-   delete objects with prefix `ig-temp/` after 1 day. This catches a photo left behind if the
-   computer shuts down mid-post.
-6. Fill in `.env` yourself (never paste the keys into a chat):
+### Set it up once (about 3 minutes)
+
+1. **Enable the Google Drive API** in the Google Cloud project you already use for YouTube:
+   https://console.cloud.google.com/apis/library/drive.googleapis.com → pick the project → **Enable**.
+2. **Log in:**
+   ```powershell
+   uploader.bat login drive
    ```
-   R2_ACCOUNT_ID=...
-   R2_ACCESS_KEY_ID=...
-   R2_SECRET_ACCESS_KEY=...
-   R2_BUCKET=ig-uploads
-   R2_PUBLIC_URL=https://pub-xxxxxxxx.r2.dev
+   Your browser opens. Choose the Google account whose Drive should hold the temporary photos. It
+   doesn't need to be the YouTube account. You'll see the same "unverified app" screen as for
+   YouTube: **Advanced → Go to app**, then allow access to "files created by this app".
+   The token is saved to `secrets/google/drive.token.json` (git-ignored).
+3. **Check end to end:**
+   ```powershell
+   uploader.bat doctor --online
    ```
-7. Check: `uploader.bat doctor --online`. It uploads a tiny test file, reads it back through
-   the public link and deletes it: `✓ photo hosting (R2): bucket ig-uploads works…`.
+   It uploads a tiny test photo, downloads it through its public link without being logged in (as
+   Instagram does), and deletes it: `✓ photo hosting (Google Drive): Drive of you@gmail.com works…`.
 
-Cloudflare rate-limits the `r2.dev` address and doesn't recommend it for production. For a few posts a day it's
-fine. If Instagram ever reports *"Media download has failed"*, connect a custom domain to the
-bucket and use it as `R2_PUBLIC_URL`.
+The folder stays in your Drive, normally empty. If a run is interrupted mid-post, a leftover photo
+can stay there; delete it by hand.
+
+Advanced (`.env`): `GOOGLE_DRIVE_FOLDER` (folder name), `GOOGLE_DRIVE_TOKEN_FILE`, and
+`GOOGLE_DRIVE_PUBLIC_URL` (the link format Instagram downloads from, `{id}` = file id).
 
 ## Adding accounts
 

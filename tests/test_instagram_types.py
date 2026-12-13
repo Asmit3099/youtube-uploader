@@ -1,29 +1,17 @@
-"""Photo posts, carousels and stories, with photo hosting on a fake R2 and a fake Instagram API."""
+"""Photo posts, carousels and stories, with photo hosting on a fake Google Drive and a fake Instagram API."""
 
 import io
 import json
 import unittest
-from datetime import datetime, timezone
 from unittest import mock
 
-from helpers import FakeGraph, FakeR2, ProjectCase, make_image
+from helpers import FakeDrive, FakeDriveError, FakeGraph, ProjectCase, make_image
 
 from social_uploader import library, service, storage
 from social_uploader.config import ConfigError
 from social_uploader.media import feed_geometry, image_size, prepare_image
 from social_uploader.platforms import instagram
 from social_uploader.platforms.base import ConsoleReporter
-
-
-class SigV4Test(unittest.TestCase):
-    def test_matches_aws_published_example(self):
-        # "Example: GET Object" from the AWS Signature Version 4 documentation for S3
-        h = storage.sign_v4("GET", "https://examplebucket.s3.amazonaws.com/test.txt", {"Range": "bytes=0-9"},
-                            storage.EMPTY_SHA256, "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-                            "us-east-1", "s3", datetime(2013, 5, 24, tzinfo=timezone.utc))
-        self.assertTrue(h["authorization"].endswith(
-            "Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"))
-        self.assertNotIn("host", h)
 
 
 class GeometryTest(unittest.TestCase):
@@ -45,13 +33,12 @@ class GeometryTest(unittest.TestCase):
 class MediaCase(ProjectCase):
     @classmethod
     def setUpClass(cls):
-        cls.graph, cls.r2 = FakeGraph(), FakeR2()
-        cls.env_extra = cls.graph.env() + cls.r2.env()
+        cls.graph = FakeGraph()
+        cls.env_extra = cls.graph.env()
 
     @classmethod
     def tearDownClass(cls):
         cls.graph.close()
-        cls.r2.close()
 
     def setUp(self):
         super().setUp()
@@ -61,11 +48,20 @@ class MediaCase(ProjectCase):
             lst.clear()
         g.limit_for.clear()
         g.fail_status_for.clear()
-        self.r2.objects.clear(); self.r2.puts.clear(); self.r2.deletes.clear()
-        self.r2.fail_puts = False
-        p = mock.patch.object(instagram.time, "sleep", lambda s: None)
-        p.start()
-        self.addCleanup(p.stop)
+        self.drive = FakeDrive()
+        self.addCleanup(self.drive.close)
+        env = self.root / ".env"
+        env.write_text(env.read_text() + self.drive.env())
+        from social_uploader.config import load_settings
+        self.settings = load_settings(root=self.root)
+        token = storage.token_file(self.settings)          # "logged in"
+        token.parent.mkdir(parents=True, exist_ok=True)
+        token.write_text("{}")
+        for target, value in ((instagram.time, "sleep"), (storage, "_drive_service")):
+            p = mock.patch.object(target, value, (lambda s: None) if value == "sleep"
+                                  else (lambda settings, interactive=False: self.drive.service()))
+            p.start()
+            self.addCleanup(p.stop)
 
     def item(self, name, files, meta=None, caption=None, target="instagram:rhea"):
         d = self.settings.queue_dir(self.settings.resolve(target), "pending") / name
@@ -118,12 +114,10 @@ class TypeDetectionTest(MediaCase):
             self.settings, self.settings.resolve("instagram:rhea"), "s")))
 
     def test_missing_hosting_is_reported_before_connecting(self):
-        (self.root / ".env").write_text((self.root / ".env").read_text().replace("R2_BUCKET=bucket\n", ""))
-        from social_uploader.config import load_settings
-        self.settings = load_settings(root=self.root)
+        storage.token_file(self.settings).unlink()
         self.item("p", {"photo.png": (1080, 1080)}, caption="x")
         res, out = self.upload()
-        self.assertIn("R2_BUCKET", res[0].error)
+        self.assertIn("login drive", res[0].error)
         self.assertEqual(self.graph.creates, [])
 
 
@@ -139,18 +133,20 @@ class ImageTest(MediaCase):
 
 
 class PublishTest(MediaCase):
-    def test_photo_post_is_hosted_fetched_published_and_removed(self):
+    def test_photo_post_is_shared_fetched_published_and_deleted(self):
         self.item("photo", {"ai.png": (1024, 1536)}, {"instagram": {"alt_text": "A red square",
                                                                     "collaborators": ["friend"]}}, caption="Hi #red")
         res, out = self.upload()
         self.assertTrue(res[0].url, out)
         [create] = self.graph.creates
-        self.assertTrue(create["image_url"].startswith(self.r2.base + "/public/ig-temp/"))
+        self.assertTrue(create["image_url"].startswith(self.drive.base + "/dl?id=F"))
         self.assertEqual((create["caption"], create["alt_text"]), ("Hi #red", "A red square"))
         self.assertNotIn("media_type", create)
         self.assertTrue(self.graph.fetched[0]["jpeg"])
-        self.assertEqual(self.r2.objects, {})                       # temporary link removed
-        self.assertEqual(self.r2.deletes, self.r2.puts)
+        self.assertEqual(self.drive.photos(), {})                   # temporary file deleted
+        self.assertEqual(self.drive.deleted, self.drive.uploads)
+        [folder] = self.drive.files.values()
+        self.assertEqual(folder["name"], storage.DEFAULT_FOLDER)
         [done] = library.items(self.settings, self.settings.resolve("instagram:rhea"), "uploaded")
         self.assertEqual(done.receipt["type"], "post")
 
@@ -167,7 +163,14 @@ class PublishTest(MediaCase):
         self.assertEqual(parent["children"], "CONT_1_R1,CONT_2_R1,CONT_3_R1")
         self.assertEqual(parent["caption"], "Trip")
         self.assertEqual(len(self.graph.fetched), 2)
-        self.assertEqual(self.r2.objects, {})
+        self.assertEqual(self.drive.photos(), {})
+
+    def test_folder_is_created_once_and_reused(self):
+        for n in ("a", "b"):
+            self.item(n, {"x.jpg": (1080, 1080)}, caption=n)
+        res, _ = self.upload()
+        self.assertTrue(all(r.url for r in res))
+        self.assertEqual(sum(1 for f in self.drive.files.values() if f.get("folder")), 1)
 
     def test_video_and_photo_stories(self):
         self.item("s1", {"a.mp4": b"\0" * 100}, {"instagram": {"type": "story"}}, caption="ignored")
@@ -184,25 +187,40 @@ class PublishTest(MediaCase):
         self.item("p", {"a.jpg": (1080, 1080)}, caption="x")
         res, out = self.upload()
         self.assertIn("limit", res[0].error.lower())
-        self.assertEqual(self.r2.objects, {})
+        self.assertEqual(self.drive.photos(), {})
         self.assertEqual(len(library.items(self.settings, self.settings.resolve("instagram:rhea"), "pending")), 1)
 
-    def test_hosting_failure_is_reported(self):
-        self.r2.fail_puts = True
+    def test_drive_api_not_enabled_is_explained(self):
+        self.drive.fail_create = FakeDriveError(403, "Forbidden", b'{"error": {"errors": [{"reason": "accessNotConfigured"}]}}')
         self.item("p", {"a.jpg": (1080, 1080)}, caption="x")
         res, _ = self.upload()
-        self.assertIn("Photo hosting", res[0].error)
+        self.assertIn("Photo hosting (Google Drive)", res[0].error)
+        self.assertIn("drive.googleapis.com", res[0].error)
         self.assertEqual(self.graph.creates, [])
 
-    def test_r2_self_test(self):
-        self.assertIn("works", storage.status(self.settings, online=True))
-        self.assertEqual(self.r2.objects, {})
+    def test_other_drive_errors_are_short(self):
+        self.drive.fail_create = FakeDriveError(500, "Backend Error")
+        self.item("p", {"a.jpg": (1080, 1080)}, caption="x")
+        res, _ = self.upload()
+        self.assertIn("Google Drive error 500: Backend Error", res[0].error)
 
-    def test_r2_wrong_key_is_explained(self):
+    def test_drive_self_test(self):
+        st = storage.status(self.settings, online=True)
+        self.assertIn(f"Drive of {FakeDrive.EMAIL} works", st)
+        self.assertEqual(self.drive.photos(), {})
+
+    def test_drive_self_test_detects_non_public_link(self):
         env = self.root / ".env"
-        env.write_text(env.read_text().replace(f"R2_ACCESS_KEY_ID={FakeR2.ACCESS_KEY}", "R2_ACCESS_KEY_ID=WRONG"))
+        env.write_text(env.read_text().replace("/dl?id={id}", "/dl?id=nothing-{id}"))
         from social_uploader.config import load_settings
-        self.assertIn("SignatureDoesNotMatch", storage.status(load_settings(root=self.root), online=True))
+        st = storage.status(load_settings(root=self.root), online=True)
+        self.assertIn("returned 404 (text/html)", st)
+        self.assertEqual(self.drive.photos(), {})
+
+    def test_status_offline(self):
+        self.assertEqual(storage.status(self.settings), "logged in")
+        storage.token_file(self.settings).unlink()
+        self.assertIn("login drive", storage.status(self.settings))
 
 
 class StageTest(MediaCase):

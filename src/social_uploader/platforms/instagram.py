@@ -1,7 +1,7 @@
 """Instagram publishing (Instagram Platform API): Reels, photo posts, carousels and stories.
 
 Videos are sent straight from disk (resumable upload). Photos must be fetched by Instagram from a
-public URL, so they are converted to JPEG and hosted briefly on Cloudflare R2 (see storage.py).
+public URL, so they are converted to JPEG and hosted briefly on your Google Drive (see storage.py).
 
 Tokens live in .env; config/accounts.toml says which token each account uses:
     EAA...  Unified login (newer Meta apps) or Facebook login. Host graph.facebook.com.
@@ -348,8 +348,7 @@ def describe(item: MediaItem, settings: Settings | None = None) -> str:
     """Dry-run summary. Raises ValueError if the item can't be posted (including missing photo hosting)."""
     j = load_job(item.path)
     if j["images"] and settings is not None and not storage.configured(settings):
-        raise ValueError(f"{j['type']} with photos needs photo hosting: set "
-                         f"{', '.join(storage.missing(settings))} in .env (docs/instagram.md, 'Photo hosting').")
+        raise ValueError(f"This {j['type']} has photos. {storage.setup_hint(settings)}")
     when = "now" if j["publish_at"] is None else j["publish_at"].isoformat()
     if j["publish_at"] and j["publish_at"] > _now():
         when += "  (not due yet - skipped until then)"
@@ -503,21 +502,21 @@ def upload(ctx: dict, item: MediaItem, reporter: Reporter) -> dict:
                 jpgs[f] = prepare_image(f, Path(tmp) / f"{n:02d}-{f.stem}.jpg",
                                         "story" if kind == "story" else "feed", job["fit"])
             if jpgs:
-                store = storage.R2.from_settings(ctx["settings"])
-                reporter.info(f"  Hosting {len(jpgs)} photo(s) on R2 for Instagram to fetch...")
+                store = storage.DriveHost.from_settings(ctx["settings"])
+                reporter.info(f"  Sharing {len(jpgs)} photo(s) from Google Drive for Instagram to fetch...")
                 with store.hosted(list(jpgs.values())) as links:
                     cid = _build(ctx, job, dict(zip(jpgs, links)), reporter)
                     media_id = _call("POST", f"{ctx['api']}/{ctx['id']}/media_publish",
                                      data={"creation_id": cid, "access_token": ctx["token"]})["id"]
-                reporter.info("  Temporary photo links removed from R2")
+                reporter.info("  Temporary photos deleted from Google Drive")
             else:
                 cid = _build(ctx, job, {}, reporter)
                 media_id = _call("POST", f"{ctx['api']}/{ctx['id']}/media_publish",
                                  data={"creation_id": cid, "access_token": ctx["token"]})["id"]
     except ApiError as e:
         raise UploadError(str(e), limit_reached=e.code in LIMIT_CODES or "limit" in str(e).lower()) from None
-    except storage.StorageError as e:
-        raise UploadError(f"Photo hosting: {e}") from None
+    except (storage.StorageError, ConfigError) as e:
+        raise UploadError(f"Photo hosting (Google Drive): {e}") from None
     except (subprocess.CalledProcessError, ValueError) as e:
         raise UploadError(f"Could not prepare the photo: {e}") from None
     try:

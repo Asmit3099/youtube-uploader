@@ -18,11 +18,12 @@ Environment variables override `.env`, so a CI job or a second machine can set t
 | `UPLOADER_SECRETS_DIR` | `secrets` | OAuth tokens and other credential files |
 | `UPLOADER_LOG_DIR` | `logs` | `uploader.log` (rotated, 5 × 1 MB) |
 | `UPLOADER_ACCOUNTS_FILE` | `config/accounts.toml` | the accounts file |
-| `YOUTUBE_CLIENT_SECRET_FILE` | `secrets/youtube/client_secret.json` | Google OAuth client, shared by all channels |
+| `YOUTUBE_CLIENT_SECRET_FILE` | `secrets/youtube/client_secret.json` | Google OAuth client, shared by all channels and the Drive login |
 | `META_GRAPH_API_VERSION` | `v27.0` | Instagram API version |
 | `INSTAGRAM_TOKEN_*` | | Instagram tokens; any name, referenced from accounts.toml |
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` | | Cloudflare R2 photo hosting for Instagram photos ([setup](instagram.md#photo-hosting-cloudflare-r2)) |
-| `R2_ENDPOINT` | `https://<account id>.r2.cloudflarestorage.com` | only for EU-jurisdiction buckets |
+| `GOOGLE_DRIVE_TOKEN_FILE` | `secrets/google/drive.token.json` | Google Drive login for Instagram photo hosting ([setup](instagram.md#photo-hosting-google-drive)) |
+| `GOOGLE_DRIVE_FOLDER` | `Social Uploader - temporary photos` | Drive folder for the temporary photos |
+| `GOOGLE_DRIVE_PUBLIC_URL` | `https://drive.usercontent.google.com/download?id={id}&export=view` | link format Instagram downloads from |
 
 Relative paths are relative to the project folder. Media can live elsewhere, e.g.
 `UPLOADER_MEDIA_ROOT=E:\Videos\queues`.

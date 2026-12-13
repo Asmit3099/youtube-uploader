@@ -176,7 +176,7 @@ def stage_media(source_paths: list[str], targets: list[str], instagram_type: str
     which become an Instagram carousel (2-20 files, in the given order).
     instagram_type: reel | post | carousel | story ("" = automatic: video = reel, photo = post,
     several files = carousel). For YouTube, a photo becomes a short vertical video.
-    Photos on Instagram are posted as photos (needs R2 photo hosting in .env); type "reel" turns a photo
+    Photos on Instagram are posted as photos (needs Google Drive photo hosting: `uploader login drive`); type "reel" turns a photo
     into a 6-second video instead. Videos are hard-linked (no extra disk space) unless copy=True."""
     try:
         s = _settings()

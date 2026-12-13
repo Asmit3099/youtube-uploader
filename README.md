@@ -20,7 +20,8 @@ youtube-uploader/
 │   ├── accounts.toml         your accounts (git-ignored; template: accounts.example.toml)
 │   └── accounts.example.toml
 ├── secrets/                  OAuth files and tokens (git-ignored)
-│   └── youtube/  client_secret.json, <account>.token.json
+│   ├── youtube/  client_secret.json, <account>.token.json
+│   └── google/   drive.token.json (photo hosting)
 ├── media/                    the queues (git-ignored)
 │   ├── youtube/
 │   │   └── coach/  pending/  uploaded/
@@ -33,7 +34,7 @@ youtube-uploader/
 │   ├── library.py            queues: list, find, stage, mark uploaded
 │   ├── service.py            upload use cases shared by CLI, menu and MCP
 │   ├── platforms/            youtube.py, instagram.py
-│   ├── storage.py            temporary photo hosting on Cloudflare R2 (Instagram photos)
+│   ├── storage.py            temporary photo hosting on Google Drive (Instagram photos)
 │   ├── media.py              ffmpeg: photo → JPEG / vertical video
 │   ├── cli.py, menu.py       command line and interactive menu
 │   └── mcp_server.py         tools for Claude
@@ -84,9 +85,9 @@ An item is a folder: the video plus `metadata.json`, `description.txt`, `thumbna
 can be shortened to any unique start, e.g. `seduction-03`.
 
 `stage` hard-links the video into each queue, so one video for three accounts takes the disk space
-of one. On Instagram a photo becomes a photo post (or a story or Reel with `--as`). Photos are hosted
-on your Cloudflare R2 bucket for the few seconds Instagram needs to fetch them
-([docs/instagram.md](docs/instagram.md#photo-hosting-cloudflare-r2)).
+of one. On Instagram a photo becomes a photo post (or a story or Reel with `--as`). Photos are shared
+from your Google Drive for the few seconds Instagram needs to fetch them, then deleted
+([docs/instagram.md](docs/instagram.md#photo-hosting-google-drive)).
 
 Or ask Claude in any chat: *"What's pending for instagram:rhea?"*, *"Check part-11 on youtube:coach"*,
 *"Upload part-11 to youtube:coach."*
