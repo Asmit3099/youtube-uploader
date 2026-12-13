@@ -1,0 +1,107 @@
+"""The scheduling and caption tools, called the way a Claude chat calls them."""
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from unittest import mock
+
+from test_instagram import InstagramCase
+
+from social_uploader import library, mcp_server, scheduler
+
+
+def later(hours=24):
+    return (datetime.now(timezone.utc) + timedelta(hours=hours)).astimezone()
+
+
+class ToolsTest(InstagramCase):
+    def setUp(self):
+        super().setUp()
+        for p in (mock.patch.dict(os.environ, {"UPLOADER_ROOT": str(self.root)}),
+                  mock.patch.object(scheduler, "task_status", return_value="15-12-2026 18:25")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def meta(self, target, name):
+        acc = self.settings.resolve(target)
+        return json.loads((self.settings.queue_dir(acc) / name / "metadata.json").read_text(encoding="utf-8"))
+
+    def test_schedule_instagram_item_with_caption(self):
+        self.make_item("instagram:coach", "part-04-reel", {"title": "t", "publish_at": later(30).isoformat()})
+        when = later().replace(microsecond=0)
+        out = mcp_server.schedule_post("instagram:coach", "part-04", when.isoformat(), "New caption #x")
+        self.assertIn("Scheduled: instagram:coach / part-04-reel", out)
+        self.assertIn("Background scheduling is on", out)
+        self.assertIn("from instagram_caption.txt", out)
+        m = self.meta("instagram:coach", "part-04-reel")
+        self.assertEqual(datetime.fromisoformat(m["instagram"]["publish_at"]), when)
+        acc = self.settings.resolve("instagram:coach")
+        self.assertEqual([n for n, _ in scheduler.upcoming(self.settings)], ["instagram:coach / part-04-reel"])
+        self.assertEqual((self.settings.queue_dir(acc) / "part-04-reel" / "instagram_caption.txt").read_text(encoding="utf-8"),
+                         "New caption #x\n")
+        out = mcp_server.schedule_post("instagram:coach", "part-04", "")
+        self.assertIn("Schedule removed", out)
+        self.assertNotIn("instagram", self.meta("instagram:coach", "part-04-reel"))
+        self.assertEqual(scheduler.upcoming(self.settings), [])
+
+    def test_local_time_without_timezone(self):
+        self.make_item("instagram:rhea", "r", caption="x")
+        day = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        mcp_server.schedule_post("instagram:rhea", "r", f"{day} 18:30")
+        when = datetime.fromisoformat(self.meta("instagram:rhea", "r")["instagram"]["publish_at"])
+        self.assertIsNotNone(when.tzinfo)
+        self.assertEqual(when.strftime("%Y-%m-%d %H:%M"), f"{day} 18:30")
+
+    def test_youtube_schedule_sets_publish_at(self):
+        self.make_item("youtube:coach", "ep9", {"title": "T"})
+        when = later().replace(microsecond=0)
+        out = mcp_server.schedule_post("youtube:coach", "ep9", when.isoformat())
+        self.assertIn("upload it with upload_media", out)
+        self.assertEqual(datetime.fromisoformat(self.meta("youtube:coach", "ep9")["publish_at"]), when)
+        self.assertIn("youtube:coach / ep9", mcp_server.scheduled_posts())
+        self.assertIn("ERROR", mcp_server.schedule_post("youtube:coach", "ep9", when.isoformat(), "cap"))
+
+    def test_bad_requests_are_explained_and_change_nothing(self):
+        self.make_item("instagram:rhea", "r", {"title": "t"}, caption="old")
+        past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        self.assertIn("not in the future", mcp_server.schedule_post("instagram:rhea", "r", past))
+        self.assertIn("Not a date and time", mcp_server.schedule_post("instagram:rhea", "r", "tomorrow evening"))
+        self.assertIn("No ", mcp_server.schedule_post("instagram:rhea", "nope", later().isoformat()))
+        self.assertEqual(self.meta("instagram:rhea", "r"), {"title": "t"})
+        self.make_item("instagram:rhea", "done", {"title": "t"}, status="uploaded")
+        self.assertIn("already posted", mcp_server.schedule_post("instagram:rhea", "done", later().isoformat()))
+        self.assertIn("already posted", mcp_server.set_caption("instagram:rhea", "done", "x"))
+
+    def test_set_caption(self):
+        self.make_item("instagram:rhea", "r", {"title": "t"}, caption="old")
+        out = mcp_server.set_caption("instagram:rhea", "r", "  Fresh caption  ")
+        self.assertIn("Caption updated", out)
+        self.assertIn("Fresh caption", out)
+        self.make_item("youtube:coach", "ep", {"title": "T"})
+        mcp_server.set_caption("youtube:coach", "ep", "Desc")
+        acc = self.settings.resolve("youtube:coach")
+        self.assertEqual((self.settings.queue_dir(acc) / "ep" / "description.txt").read_text(encoding="utf-8"), "Desc\n")
+
+    def test_scheduled_posts_warns_when_background_is_off(self):
+        self.make_item("instagram:rhea", "r", {"instagram": {"publish_at": later().isoformat()}}, caption="x")
+        with mock.patch.object(scheduler, "task_status", return_value=None):
+            out = mcp_server.scheduled_posts()
+        self.assertIn("background scheduling is OFF", out)
+        self.assertIn("instagram:rhea / r", out)
+
+    def test_prepare_media_puts_the_instagram_time_where_the_scheduler_looks(self):
+        video = self.root / "v.mp4"
+        video.write_bytes(b"\0" * 100)
+        when = later().replace(microsecond=0).isoformat()
+        out = mcp_server.prepare_media("instagram:coach", str(video), "My title", instagram_caption="Cap",
+                                       publish_at=when)
+        self.assertIn("Prepared instagram:coach / my-title", out)
+        m = self.meta("instagram:coach", "my-title")
+        self.assertEqual((m["publish_at"], m["instagram"]["publish_at"]), ("", when))
+        self.assertEqual([n for n, _ in scheduler.upcoming(self.settings)], ["instagram:coach / my-title"])
+        mcp_server.prepare_media("youtube:coach", str(video), "Yt", publish_at=when)
+        self.assertEqual(self.meta("youtube:coach", "yt")["publish_at"], when)
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()

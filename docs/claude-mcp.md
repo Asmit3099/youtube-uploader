@@ -1,7 +1,9 @@
 # Use the uploader from any Claude chat (MCP server)
 
-`mcp_server.py` gives Claude tools for your queues. The Claude desktop app runs it on this computer,
-so every chat linked to it (desktop app, or claude.ai/phone while the app is open) can use them.
+`mcp_server.py` gives Claude tools for your queues. It runs on this computer, so it works in chats of
+the Claude desktop app and in Claude Code sessions here. A chat on claude.ai in a browser or in the phone
+app can't reach it, except a session running on this computer that you remote-control from there (the PC
+must be on).
 
 ## Register it
 
@@ -29,6 +31,9 @@ other Claude Code sessions) so it loads the new tools.
 | `job_status` | progress and links of an upload job |
 | `stage_media` | puts a folder, video, photo or several files (a carousel) into one or more accounts' queues; `instagram_type` = reel, post, carousel or story |
 | `prepare_media` | creates a pending item from a video file plus title, description, caption, schedule… (`instagram_type` reel or story) |
+| `schedule_post` | sets or changes an item's time (`""` removes it), optionally with a new Instagram caption. Instagram: posted automatically then. YouTube: still uploaded with `upload_media`, published by YouTube then |
+| `set_caption` | replaces the Instagram caption, or the YouTube description, of a pending item |
+| `scheduled_posts` | what's scheduled on Instagram and YouTube, and whether background posting is on |
 
 Targets are `platform:account`, e.g. `youtube:coach`, `instagram:rhea`.
 
@@ -40,6 +45,12 @@ Targets are `platform:account`, e.g. `youtube:coach`, `instagram:rhea`.
 - *"Post D:\pics\poster.jpg as a story on instagram:coach."*
 - *"Check part-11 on youtube:coach, then upload it."*
 - *"Post everything that's due on instagram:rhea."*
+- *"Schedule part-04 on instagram:coach for tomorrow 6:30 pm, and change 'Subscribe' to 'Follow' in the caption."*
+- *"What's scheduled this week?"*
 
-Claude is asked to confirm with you before `upload_media`: uploads are public or scheduled as the
-item's metadata says.
+Claude is asked to confirm with you before `upload_media` and `schedule_post`: uploads are public or
+scheduled as the item's metadata says. Scheduled Instagram posts need background posting turned on
+once (`uploader.bat schedule on`, see [instagram.md](instagram.md#scheduled-posts)); otherwise
+`schedule_post` warns.
+
+After updating the uploader, restart the Claude desktop app so its chats load the new version.

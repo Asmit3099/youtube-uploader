@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import library, service
+from . import library, scheduler, service
 from .config import ConfigError, load_settings
 from .logging_setup import configure
 from .platforms.base import Reporter
@@ -202,8 +202,9 @@ def prepare_media(target: str, video_path: str, title: str, description: str = "
     """Create a ready-to-upload item in an account's pending queue from a video file plus details.
 
     target: "youtube:coach", "instagram:rhea", ... video_path / thumbnail_path: absolute paths on this computer.
-    privacy (YouTube): public | unlisted | private. publish_at: ISO time with timezone (YouTube schedules it;
-    Instagram posts at/after it). instagram_caption: caption for Instagram (default: description).
+    privacy (YouTube): public | unlisted | private. publish_at: ISO time, e.g. 2026-12-15T18:30:00+05:30
+    (YouTube: upload it now and YouTube publishes it then; Instagram: posted then automatically, see
+    schedule_post). instagram_caption: caption for Instagram (default: description).
     instagram_type: reel (default for a video) or story. For photos and carousels use stage_media.
     Returns the item name and a dry-run check."""
     try:
@@ -223,15 +224,19 @@ def prepare_media(target: str, video_path: str, title: str, description: str = "
             if not t.is_file():
                 return f"ERROR: thumbnail not found: {t}"
             shutil.copy2(t, dest / ("thumbnail" + t.suffix.lower()))
+        when = scheduler.parse_when(publish_at).isoformat(timespec="seconds") if publish_at else ""
         meta = {"title": title, "tags": tags or [], "category": category, "privacy": privacy,
-                "publish_at": publish_at, "playlist": playlist, "made_for_kids": made_for_kids,
-                "notify_subscribers": notify_subscribers, "contains_synthetic_media": contains_synthetic_media}
+                "publish_at": when if account.platform == "youtube" else "", "playlist": playlist,
+                "made_for_kids": made_for_kids, "notify_subscribers": notify_subscribers,
+                "contains_synthetic_media": contains_synthetic_media}
         if language:
             meta["language"] = language
         if instagram_type:
             if instagram_type not in ("reel", "story"):
                 return "ERROR: instagram_type for a video is reel or story (use stage_media for photos and carousels)."
             meta["instagram"] = {"type": instagram_type}
+        if when and account.platform == "instagram":
+            meta.setdefault("instagram", {})["publish_at"] = when  # posted then by background scheduling
         (dest / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
         if description:
             (dest / "description.txt").write_text(description, encoding="utf-8")
@@ -239,6 +244,84 @@ def prepare_media(target: str, video_path: str, title: str, description: str = "
             (dest / "instagram_caption.txt").write_text(instagram_caption, encoding="utf-8")
         item = library.MediaItem(account, "pending", dest)
         return f"Prepared {account.key} / {dest.name}\n\n" + service.check(s, item)
+    except (ConfigError, ValueError, OSError) as e:
+        return _error(e)
+
+
+def _find(target: str, item: str):
+    s = _settings()
+    account = s.resolve(target)
+    try:
+        return s, library.find(s, account, item)                # a pending item first
+    except ConfigError:
+        return s, library.find(s, account, item, status=None)   # so a posted one gets a clear message
+
+
+def _background_note(s) -> str:
+    if scheduler.task_status():
+        return "Background scheduling is on: Instagram posts go out at their time while this PC is awake."
+    return ("WARNING: background scheduling is OFF, so scheduled Instagram posts won't go out by themselves. "
+            "The user can turn it on with:  uploader.bat schedule on")
+
+
+@mcp.tool()
+def schedule_post(target: str, item: str, publish_at: str, instagram_caption: str = "") -> str:
+    """Schedule a pending item (or change its time). Confirm the time, account and caption with the user first.
+
+    target: "instagram:coach", "youtube:coach", ... item: item name or unique prefix (see list_media).
+    publish_at: e.g. "2026-12-15T18:30:00+05:30" or "2026-12-15 18:30" (no timezone = this PC's time);
+    "" removes the schedule (the item then waits for a manual upload).
+    Instagram: posted automatically at that time (uploaded ~10 minutes early, goes live on the minute).
+    YouTube: still needs upload_media; it is uploaded as private and YouTube publishes it at that time.
+    instagram_caption: optionally replace the Instagram caption at the same time (Instagram items only).
+    Returns the dry-run check."""
+    try:
+        s, it = _find(target, item)
+        if instagram_caption and it.account.platform != "instagram":
+            return "ERROR: instagram_caption is for Instagram items; use set_caption for a YouTube description."
+        if instagram_caption:
+            scheduler.set_caption(it, instagram_caption)
+        scheduler.set_time(it, scheduler.parse_when(publish_at) if publish_at.strip() else None)
+        out = [f"{'Scheduled' if publish_at.strip() else 'Schedule removed'}: {it.account.key} / {it.name}",
+               service.check(s, it)]
+        if it.account.platform == "instagram" and publish_at.strip():
+            out.append(_background_note(s))
+        elif it.account.platform == "youtube" and publish_at.strip():
+            out.append("Next: upload it with upload_media (after the user's OK); YouTube keeps it private until then.")
+        return "\n\n".join(out)
+    except (ConfigError, ValueError, OSError) as e:
+        return _error(e)
+
+
+@mcp.tool()
+def set_caption(target: str, item: str, caption: str) -> str:
+    """Replace the caption of a pending item: the Instagram caption, or the YouTube description.
+    Show the user the new text first. Returns the dry-run check."""
+    try:
+        s, it = _find(target, item)
+        if not caption.strip():
+            return "ERROR: the caption is empty."
+        scheduler.set_caption(it, caption)
+        return f"Caption updated: {it.account.key} / {it.name}\n\n" + service.check(s, it)
+    except (ConfigError, ValueError, OSError) as e:
+        return _error(e)
+
+
+@mcp.tool()
+def scheduled_posts() -> str:
+    """Everything scheduled: Instagram posts waiting for their time, YouTube items with a publish time that
+    still need uploading, and whether background scheduling is on."""
+    try:
+        s = _settings()
+        out = [_background_note(s), ""]
+        ig = scheduler.upcoming(s)
+        out.append("Instagram (posted automatically):" if ig else "Instagram: nothing scheduled.")
+        out += [f"  {when.astimezone():%a %d %b %Y %H:%M}  {name}" for name, when in ig]
+        yt = scheduler.youtube_scheduled(s)
+        if yt:
+            out += ["", "YouTube, pending with a publish time (upload them; YouTube publishes at the time):"]
+            out += [f"  {when.astimezone():%a %d %b %Y %H:%M}  {name}" for name, when in yt]
+        return "\n".join(out)
     except (ConfigError, ValueError, OSError) as e:
         return _error(e)
 

@@ -8,11 +8,13 @@ every 5 minutes in the background. Only items with an instagram.publish_at are e
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import library, service
@@ -92,6 +94,68 @@ def run_due(settings: Settings, reporter: Reporter, dry_run: bool = False) -> li
                 continue
             results += service.upload_items(settings, account, items, reporter=reporter)
     return results
+
+
+# ---------------------------------------------------------------- editing items
+def parse_when(text: str) -> datetime:
+    """ISO date and time, e.g. 2026-12-15T18:30:00+05:30 or "2026-12-15 18:30" (no timezone = this PC's)."""
+    try:
+        dt = datetime.fromisoformat(text.strip())
+    except ValueError:
+        raise ValueError(f"Not a date and time: {text!r}. Use e.g. 2026-12-15T18:30:00+05:30") from None
+    return dt if dt.tzinfo else dt.astimezone()
+
+
+def _meta(item) -> tuple[Path, dict]:
+    path = item.path / "metadata.json"
+    meta = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return path, meta
+
+
+def _editable(item) -> None:
+    if item.status != "pending":
+        raise ValueError(f"{item.name} is already posted ({item.status}); it can only be changed in the app.")
+
+
+def set_time(item, when: datetime | None) -> None:
+    """Schedule a pending item, or clear its time with None.
+    Instagram: instagram.publish_at (posted by `uploader due`). YouTube: publish_at (uploaded as private,
+    YouTube publishes it then)."""
+    _editable(item)
+    if when is not None and when <= datetime.now(when.tzinfo) + timedelta(minutes=1):
+        raise ValueError(f"{when.isoformat()} is not in the future. To post now, upload it instead.")
+    path, meta = _meta(item)
+    holder = meta.setdefault("instagram", {}) if item.account.platform == "instagram" else meta
+    if when is None:
+        holder.pop("publish_at", None)
+    else:
+        holder["publish_at"] = when.isoformat(timespec="seconds")
+    if item.account.platform == "instagram" and not meta["instagram"]:
+        del meta["instagram"]
+    path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def set_caption(item, text: str) -> Path:
+    """Instagram: instagram_caption.txt. YouTube: description.txt."""
+    _editable(item)
+    name = "instagram_caption.txt" if item.account.platform == "instagram" else "description.txt"
+    path = item.path / name
+    path.write_text(text.strip() + "\n", encoding="utf-8")
+    return path
+
+
+def youtube_scheduled(settings: Settings) -> list[tuple[str, datetime]]:
+    """Pending YouTube items with a publish time (they still need uploading; YouTube publishes them then)."""
+    rows = []
+    for account in settings.accounts.get("youtube", {}).values():
+        for item in library.items(settings, account, "pending"):
+            try:
+                when = _meta(item)[1].get("publish_at")
+                if when:
+                    rows.append((f"{account.key} / {item.name}", datetime.fromisoformat(when)))
+            except (ValueError, OSError):
+                continue
+    return sorted(rows, key=lambda r: r[1])
 
 
 # ---------------------------------------------------------------- Windows Task Scheduler
