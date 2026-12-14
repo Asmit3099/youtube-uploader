@@ -582,6 +582,8 @@ def upload(ctx: dict, item: MediaItem, reporter: Reporter, now: bool = False) ->
                 jpgs[f] = prepare_image(f, Path(tmp) / f"{n:02d}-{f.stem}.jpg",
                                         "story" if kind == "story" else "feed", job["fit"])
             cover_only = bool(job["cover"]) and not jpgs
+            if kind == "reel" and not job["cover"] and not {"cover_url", "thumb_offset"} & job["params"].keys():
+                reporter.info("  Cover: none (no cover.jpg or thumbnail.jpg in the folder); Instagram picks a frame.")
 
             def skip_cover(why):
                 reporter.info(f"  Cover {job['cover'].name} skipped ({why}); Instagram picks a frame instead.")

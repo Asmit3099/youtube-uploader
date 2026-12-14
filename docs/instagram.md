@@ -127,7 +127,8 @@ Or use the menu (`uploader.bat` → *Stage a file or folder*), or ask Claude:
   outside that are padded with black bars by default, or centre-cropped with `"fit": "crop"`.
   Carousel slides are shown in the shape of the first one. Story photos are kept whole, up to 1080×1920.
 - **Reel cover:** the item's `cover.*` image if there is one, otherwise its `thumbnail.*` (the
-  YouTube thumbnail). It's turned into a 1080×1920 JPEG and hosted on Google Drive for the few
+  YouTube thumbnail). Staging a single video brings the `cover.*` / `thumbnail.*` next to it when it is
+  the only video in its folder; with neither, the upload says so and Instagram picks a frame. It's turned into a 1080×1920 JPEG and hosted on Google Drive for the few
   seconds Instagram needs, like a photo. A landscape thumbnail (e.g. 1280×720) is shown whole on a
   blurred, enlarged copy of itself (`"cover_fit": "crop"` centre-crops instead, but usually cuts the
   title). For the sharpest result, add a vertical 9:16 `cover.jpg` made for Instagram: YouTube never

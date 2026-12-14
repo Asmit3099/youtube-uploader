@@ -7,7 +7,10 @@ Uploads run in the background; poll job_status(job_id).
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -50,6 +53,35 @@ class _JobReporter(Reporter):
             log[-1] = line
         else:
             log.append(line)
+
+
+def _run_job_process(settings, spec: dict, job: dict) -> int:
+    """Upload in a fresh process (social_uploader.jobrunner), so a long-running server never uploads
+    with code older than what is on disk. Its JSON lines feed the job log and results."""
+    reporter = _JobReporter(job)
+    src = str(Path(__file__).resolve().parents[1])
+    env = {**os.environ, "UPLOADER_ROOT": str(settings.root), "PYTHONUTF8": "1",
+           "PYTHONPATH": os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH")) if p)}
+    with subprocess.Popen(
+            [sys.executable, "-m", "social_uploader.jobrunner", json.dumps(spec)],
+            stdin=subprocess.DEVNULL,  # never the MCP pipe
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+            cwd=str(settings.root), env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
+        for line in proc.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                msg = None
+            if not isinstance(msg, dict):
+                if line.strip():
+                    job["log"].append(line.rstrip())  # e.g. a traceback
+            elif msg.get("kind") == "progress":
+                reporter.progress(msg["label"], msg["percent"])
+            elif msg.get("kind") == "result":
+                job["results"].append(msg["result"])
+            elif msg.get("kind") == "log":
+                job["log"] += [ln for ln in str(msg.get("text", "")).splitlines() if ln.strip()]
+    return proc.returncode
 
 
 def _error(e: Exception) -> str:
@@ -137,13 +169,16 @@ def upload_media(target: str, items: list[str] | None = None, all_pending: bool 
     job = _jobs[job_id] = {"state": "queued", "target": account.key, "log": [], "results": [],
                            "started_at": datetime.now().isoformat(timespec="seconds")}
 
+    spec = {"target": account.key, "items": [i.name for i in its], "force": force, "now": now}
+
     def run():
         with _lock:
             job["state"] = "running"
             try:
-                service.upload_items(s, account, its, force=force, now=now, reporter=_JobReporter(job),
-                                     on_result=job["results"].append)
-                job["state"] = "done"
+                code = _run_job_process(s, spec, job)
+                job["state"] = "done" if code == 0 else "failed"
+                if code:
+                    job["log"].append(f"FAILED: upload process exited with code {code}")
             except Exception as e:  # noqa: BLE001 - surface anything to the job log
                 job["state"] = "failed"
                 job["log"].append(f"FAILED: {e}")
@@ -177,7 +212,9 @@ def stage_media(source_paths: list[str], targets: list[str], instagram_type: str
     instagram_type: reel | post | carousel | story ("" = automatic: video = reel, photo = post,
     several files = carousel). For YouTube, a photo becomes a short vertical video.
     Photos on Instagram are posted as photos (needs Google Drive photo hosting: `uploader login drive`); type "reel" turns a photo
-    into a 6-second video instead. Videos are hard-linked (no extra disk space) unless copy=True."""
+    into a 6-second video instead. Videos are hard-linked (no extra disk space) unless copy=True.
+    To reuse a YouTube item for Instagram, stage its folder; a single video also brings the thumbnail.* /
+    cover.* beside it (the Reel cover) when it is the only video in that folder."""
     try:
         s = _settings()
         staged = library.stage(s, [Path(p) for p in source_paths], [s.resolve(t) for t in targets],
@@ -207,45 +244,61 @@ def prepare_media(target: str, video_path: str, title: str, description: str = "
     schedule_post). instagram_caption: caption for Instagram (default: description).
     instagram_type: reel (default for a video) or story. For photos and carousels use stage_media.
     Returns the item name and a dry-run check."""
+    # Check everything first: a failed call must leave no half-made item (and the video where it was).
     try:
         s = _settings()
         account = s.resolve(target)
         src = Path(video_path).expanduser()
         if not src.is_file():
             return f"ERROR: video not found: {src}"
-        item_name = library.slug(name or title)
-        dest = s.queue_dir(account, "pending") / item_name
-        if dest.exists():
-            dest = dest.with_name(f"{item_name}-{datetime.now():%Y%m%d-%H%M%S}")
-        dest.mkdir(parents=True)
-        (shutil.move if move_files else shutil.copy2)(str(src), str(dest / src.name))
-        if thumbnail_path:
-            t = Path(thumbnail_path).expanduser()
-            if not t.is_file():
-                return f"ERROR: thumbnail not found: {t}"
-            shutil.copy2(t, dest / ("thumbnail" + t.suffix.lower()))
+        thumb = Path(thumbnail_path).expanduser() if thumbnail_path else None
+        if thumb and not thumb.is_file():
+            return f"ERROR: thumbnail not found: {thumb}"
+        if instagram_type and instagram_type not in ("reel", "story"):
+            return "ERROR: instagram_type for a video is reel or story (use stage_media for photos and carousels)."
         when = scheduler.parse_when(publish_at).isoformat(timespec="seconds") if publish_at else ""
-        meta = {"title": title, "tags": tags or [], "category": category, "privacy": privacy,
-                "publish_at": when if account.platform == "youtube" else "", "playlist": playlist,
-                "made_for_kids": made_for_kids, "notify_subscribers": notify_subscribers,
-                "contains_synthetic_media": contains_synthetic_media}
-        if language:
-            meta["language"] = language
-        if instagram_type:
-            if instagram_type not in ("reel", "story"):
-                return "ERROR: instagram_type for a video is reel or story (use stage_media for photos and carousels)."
-            meta["instagram"] = {"type": instagram_type}
-        if when and account.platform == "instagram":
-            meta.setdefault("instagram", {})["publish_at"] = when  # posted then by background scheduling
-        (dest / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-        if description:
-            (dest / "description.txt").write_text(description, encoding="utf-8")
-        if instagram_caption:
-            (dest / "instagram_caption.txt").write_text(instagram_caption, encoding="utf-8")
-        item = library.MediaItem(account, "pending", dest)
-        return f"Prepared {account.key} / {dest.name}\n\n" + service.check(s, item)
     except (ConfigError, ValueError, OSError) as e:
         return _error(e)
+    meta = {"title": title, "tags": tags or [], "category": category, "privacy": privacy,
+            "publish_at": when if account.platform == "youtube" else "", "playlist": playlist,
+            "made_for_kids": made_for_kids, "notify_subscribers": notify_subscribers,
+            "contains_synthetic_media": contains_synthetic_media}
+    if language:
+        meta["language"] = language
+    if instagram_type:
+        meta["instagram"] = {"type": instagram_type}
+    if when and account.platform == "instagram":
+        meta.setdefault("instagram", {})["publish_at"] = when  # posted then by background scheduling
+
+    item_name = library.slug(name or title)
+    dest = s.queue_dir(account, "pending") / item_name
+    if dest.exists():
+        dest = dest.with_name(f"{item_name}-{datetime.now():%Y%m%d-%H%M%S}")
+    building = dest.with_name(f".{dest.name}.preparing")  # hidden from the queue until complete
+    moved = False
+    try:
+        building.mkdir(parents=True)
+        if move_files:
+            shutil.move(str(src), str(building / src.name))
+            moved = True
+        else:
+            shutil.copy2(src, building / src.name)
+        if thumb:
+            shutil.copy2(thumb, building / ("thumbnail" + thumb.suffix.lower()))
+        (building / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        if description:
+            (building / "description.txt").write_text(description, encoding="utf-8")
+        if instagram_caption:
+            (building / "instagram_caption.txt").write_text(instagram_caption, encoding="utf-8")
+        item = library.MediaItem(account, "pending", building)
+        check = service.check(s, item)  # validates title, caption length, ...
+        building.rename(dest)
+    except (ConfigError, ValueError, OSError) as e:
+        if moved and (building / src.name).exists():
+            shutil.move(str(building / src.name), str(src))  # give the video back
+        shutil.rmtree(building, ignore_errors=True)
+        return _error(e)
+    return f"Prepared {account.key} / {dest.name}\n\n" + check.replace(building.name, dest.name)
 
 
 def _find(target: str, item: str):

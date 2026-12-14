@@ -55,6 +55,23 @@ class LibraryTest(ProjectCase):
         self.assertEqual(s.name, "my-clip")
         self.assertEqual(os.stat(f).st_nlink, 1)
 
+    def test_stage_video_file_brings_its_cover_only_when_alone_in_its_folder(self):
+        yt = self.root / "media" / "youtube" / "coach" / "uploaded" / "part-04"
+        yt.mkdir(parents=True)
+        (yt / "Part_04.mp4").write_bytes(b"x" * 10)
+        (yt / "thumbnail.jpg").write_bytes(b"jpg")
+        (yt / "description.txt").write_text("d", encoding="utf-8")
+        [s] = library.stage(self.settings, yt / "Part_04.mp4", [self.settings.resolve("instagram:coach")],
+                            name="part-04-reel", as_type="reel")
+        self.assertEqual(sorted(p.name for p in s.path.iterdir()), ["Part_04.mp4", "metadata.json", "thumbnail.jpg"])
+
+        shared = self.root / "downloads"
+        shared.mkdir()
+        for n in ("a.mp4", "b.mp4", "thumbnail.jpg"):
+            (shared / n).write_bytes(b"x")
+        [s] = library.stage(self.settings, shared / "a.mp4", [self.settings.resolve("instagram:coach")])
+        self.assertEqual(sorted(p.name for p in s.path.iterdir()), ["a.mp4"])
+
     def test_stage_rejects_other_files(self):
         f = self.root / "notes.txt"
         f.write_text("x")

@@ -1,6 +1,7 @@
 """The scheduling and caption tools, called the way a Claude chat calls them."""
 import json
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
@@ -100,6 +101,32 @@ class ToolsTest(InstagramCase):
         self.assertEqual([n for n, _ in scheduler.upcoming(self.settings)], ["instagram:coach / my-title"])
         mcp_server.prepare_media("youtube:coach", str(video), "Yt", publish_at=when)
         self.assertEqual(self.meta("youtube:coach", "yt")["publish_at"], when)
+
+    def test_upload_runs_in_a_fresh_process(self):
+        self.make_item("instagram:coach", "later-1", {"instagram": {"publish_at": later().isoformat()}})
+        out = mcp_server.upload_media("instagram:coach", ["later-1"])
+        job_id = out.split("job_id=")[1].split()[0]
+        deadline = time.monotonic() + 60
+        while mcp_server._jobs[job_id]["state"] in ("queued", "running") and time.monotonic() < deadline:
+            time.sleep(0.2)
+        job = mcp_server._jobs[job_id]
+        self.assertEqual(job["state"], "done", job["log"])
+        self.assertEqual(job["results"], [{"item": "later-1", "account": "instagram:coach", "skipped": "not due yet"}])
+        self.assertTrue(any("not due yet" in line for line in job["log"]))
+
+    def test_failed_prepare_media_leaves_nothing_behind(self):
+        video = self.root / "clip.mp4"
+        video.write_bytes(b"0" * 100)
+        out = mcp_server.prepare_media("instagram:coach", str(video), "T", thumbnail_path=str(self.root / "no.jpg"),
+                                       move_files=True)
+        self.assertIn("thumbnail not found", out)
+        out = mcp_server.prepare_media("youtube:coach", str(video), "x" * 101, move_files=True)
+        self.assertIn("ERROR", out)
+        self.assertTrue(video.exists())  # moved in, then given back
+        for target in ("instagram:coach", "youtube:coach"):
+            queue = self.settings.queue_dir(self.settings.resolve(target))
+            self.assertEqual(list(queue.iterdir()), [])
+
 
 
 if __name__ == "__main__":

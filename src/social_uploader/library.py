@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -54,6 +55,38 @@ class MediaItem:
     def url(self) -> str | None:
         r = self.receipt
         return r.get("url") if r else None
+
+
+CLAIM = ".uploading"            # present while a run is uploading the item
+CLAIM_STALE = 3 * 60 * 60       # an upload never takes this long; an older claim was left by a crash
+
+
+class ItemBusy(Exception):
+    """Another run (the scheduler, the menu, a Claude chat) is uploading this item right now."""
+
+
+def claim(item: MediaItem) -> Path:
+    """Mark an item as being uploaded, so no other run posts it at the same time. Returns the marker;
+    the caller deletes it when done. Raises ItemBusy if another run holds a recent claim."""
+    path = item.path / CLAIM
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                age = time.time() - path.stat().st_mtime
+            except FileNotFoundError:
+                continue  # released a moment ago
+            if age < CLAIM_STALE:
+                raise ItemBusy(f"is being uploaded by another run (since {age / 60:.0f} min)") from None
+            path.unlink(missing_ok=True)
+            continue
+        except FileNotFoundError:
+            raise ItemBusy("is no longer in the queue (another run finished it)") from None
+        os.write(fd, f"pid {os.getpid()} at {datetime.now().isoformat(timespec='seconds')}".encode())
+        os.close(fd)
+        return path
+    raise ItemBusy("is being uploaded by another run")
 
 
 def ensure_queues(settings: Settings) -> None:
@@ -152,12 +185,22 @@ def _place(src: Path, dest: Path, copy: bool) -> None:
         shutil.copy2(src, dest)
 
 
+def _cover_images(video: Path) -> list[Path]:
+    """cover.* / thumbnail.* next to a video that is alone in its folder (a YouTube item folder, say):
+    they belong to it, and Instagram uses them as the Reel cover. Not taken from a shared folder."""
+    folder = video.parent
+    if sum(1 for f in folder.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXT) != 1:
+        return []
+    return sorted(f for f in folder.iterdir()
+                  if f.is_file() and f.stem.lower() in ("cover", "thumbnail") and f.suffix.lower() in IMAGE_EXT)
+
+
 def stage(settings: Settings, sources: Path | str | list, accounts: list[Account], name: str | None = None,
           copy: bool = False, as_type: str | None = None, reel_seconds: int = 6) -> list[MediaItem]:
     """Put media into the pending queue of each account.
 
     One folder:  videos are hard-linked (or copied), other files copied, upload receipts left behind.
-    One video:   placed in a new folder.
+    One video:   placed in a new folder, with the cover.* / thumbnail.* beside it if it is the only video there.
     One photo:   Instagram: kept as a photo post (or story with as_type="story").
                  YouTube, or as_type="reel": turned into a short vertical video (needs ffmpeg).
     Several photos/videos: an Instagram carousel, files numbered 01-, 02-, ... in the given order.
@@ -200,10 +243,12 @@ def stage(settings: Settings, sources: Path | str | list, accounts: list[Account
                 kind = "carousel"
             elif src.is_dir():
                 for f in sorted(src.iterdir()):
-                    if f.is_file() and f.name not in RECEIPTS.values():
+                    if f.is_file() and f.name not in RECEIPTS.values() and f.name != CLAIM:
                         _place(f, dest / f.name, copy)
             elif src.suffix.lower() in VIDEO_EXT:
                 _link_or_copy(src, dest / src.name, copy)
+                for img in _cover_images(src):
+                    shutil.copy2(img, dest / img.name)
             elif account.platform == "youtube" or kind == "reel":
                 from .media import image_to_reel
                 image_to_reel(src, dest / "reel.mp4", seconds=reel_seconds)

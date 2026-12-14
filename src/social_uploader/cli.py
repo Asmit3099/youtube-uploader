@@ -5,6 +5,7 @@
     uploader list [TARGET] [--status S]       items in queues (pending, uploaded or all)
     uploader check TARGET [ITEM ...]          dry run: validate items, upload nothing
     uploader upload TARGET ITEM ... | --all   upload items (asks first unless -y)
+    uploader thumbnail youtube[:ACCOUNT] ITEM set an uploaded video's thumbnail again
     uploader stage SOURCE... --to TARGET ...  put a folder, video, photo(s) into account queues
                     [--as reel|post|carousel|story]   (several files = Instagram carousel)
     uploader login TARGET                     YouTube: browser login. Instagram: check the token
@@ -107,6 +108,24 @@ def cmd_upload(settings: Settings, args) -> int:
     failed = sum(1 for r in results if r.error)
     print(f"\nDone: {ok} uploaded, {failed} failed, {len(results) - ok - failed} skipped.")
     return 1 if failed else 0
+
+
+def cmd_thumbnail(settings: Settings, args) -> int:
+    from .platforms import youtube
+    account = settings.resolve(args.target)
+    if account.platform != "youtube":
+        print("Only YouTube thumbnails can be set after upload. An Instagram Reel's cover can only be changed in the app.")
+        return 2
+    bad = 0
+    for name in args.items:
+        try:
+            item = library.find(settings, account, name, status=None)
+            print(f"\n▶ {item.name}  →  {account.key}")
+            bad += not youtube.reapply_thumbnail(settings, item, ConsoleReporter())
+        except (ValueError, ConfigError) as e:
+            print(f"✗ {name}: {e}")
+            bad += 1
+    return 1 if bad else 0
 
 
 def cmd_due(settings: Settings, args) -> int:
@@ -251,6 +270,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--now", action="store_true", help="Instagram: ignore publish_at and post now")
     s.add_argument("-y", "--yes", action="store_true", help="don't ask for confirmation")
     s.set_defaults(func=cmd_upload)
+
+    s = sub.add_parser("thumbnail", help="YouTube: set an uploaded video's thumbnail again (waits for processing)")
+    s.add_argument("target")
+    s.add_argument("items", nargs="+")
+    s.set_defaults(func=cmd_thumbnail)
 
     s = sub.add_parser("stage", help="put a folder, video or photo(s) into account queues")
     s.add_argument("source", nargs="+", help="a folder, a video, a photo, or several files for a carousel")

@@ -19,6 +19,10 @@ and `config/accounts.example.toml`).
 ## 3. Verify your channel (for custom thumbnails)
 Go to https://www.youtube.com/verify and verify with your phone. Without this, the video uploads but the thumbnail is rejected.
 
+The thumbnail is set once YouTube has finished processing the video (a minute or two for a Short):
+YouTube only applies a Short's custom thumbnail after that, so the upload waits for it. To set it again
+on a video already uploaded:  `uploader thumbnail youtube:coach <item>`
+
 ## 4. Log in each channel
 Add the channel to `config/accounts.toml`:
 ```toml
