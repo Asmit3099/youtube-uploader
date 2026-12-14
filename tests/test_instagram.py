@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -91,6 +92,9 @@ class UploadTest(InstagramCase):
         self.assertEqual(results[0].url, done.url)
         self.assertEqual(library.items(self.settings, acc, "pending"), [])
         self.assertNotIn("SECRET", out)
+        [line] = self.settings.upload_log.read_text(encoding="utf-8").splitlines()
+        self.assertRegex(line, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \| Instagram +\| @coach_ig \(instagram:coach\) "
+                               r"\| POSTED \| reel-1 \(reel\) \| " + re.escape(done.url) + "$")
 
     def test_youtube_text_is_cleaned_when_no_caption(self):
         d = self.make_item("instagram:rhea", "r", {"title": "t"})

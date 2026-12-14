@@ -17,6 +17,7 @@ Environment variables override `.env`, so a CI job or a second machine can set t
 | `UPLOADER_MEDIA_ROOT` | `media` | root of the queues |
 | `UPLOADER_SECRETS_DIR` | `secrets` | OAuth tokens and other credential files |
 | `UPLOADER_LOG_DIR` | `logs` | `uploader.log` (rotated, 5 × 1 MB) |
+| `UPLOADER_UPLOAD_LOG` | `upload_log.txt` | one line per upload or post, YouTube and Instagram: time, platform, channel or page, item, link or error |
 | `UPLOADER_ACCOUNTS_FILE` | `config/accounts.toml` | the accounts file |
 | `YOUTUBE_CLIENT_SECRET_FILE` | `secrets/youtube/client_secret.json` | Google OAuth client, shared by all channels and the Drive login |
 | `META_GRAPH_API_VERSION` | `v27.0` | Instagram API version |

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import library, platforms
+from .logging_setup import record_upload
 from .config import Account, ConfigError, Settings
 from .library import MediaItem
 from .platforms.base import Reporter, UploadError
@@ -92,6 +93,7 @@ def upload_items(settings: Settings, account: Account, items: list[MediaItem], *
             receipt = p.upload(session, item, reporter, now=now)
         except UploadError as e:
             reporter.info(f"  ✗ {item.name}: {e}")
+            record_upload(settings, account, item.name, error=str(e))
             done(Result(item.name, account.key, error=str(e)))
             if e.limit_reached:
                 reporter.info(f"  Daily limit reached for {account.key} - stopping; try again later.")
@@ -99,8 +101,10 @@ def upload_items(settings: Settings, account: Account, items: list[MediaItem], *
             continue
         except ConfigError as e:
             reporter.info(f"✗ {account.key}: {e}")
+            record_upload(settings, account, item.name, error=str(e))
             done(Result(item.name, account.key, error=str(e)))
             break
+        record_upload(settings, account, item.name, receipt=receipt)
         if item.status == "pending":
             library.mark_uploaded(settings, item)
         done(Result(item.name, account.key, url=receipt.get("url")))

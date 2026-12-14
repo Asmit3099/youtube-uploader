@@ -243,7 +243,7 @@ def upload(yt, item: MediaItem, reporter: Reporter, now: bool = False) -> dict: 
     vid = res["id"]
     url = f"https://youtu.be/{vid}"
     reporter.info(f"  ✓ Uploaded: {url}")
-    receipt = {"video_id": vid, "url": url, "account": item.account.name,
+    receipt = {"video_id": vid, "url": url, "title": job["body"]["snippet"]["title"], "account": item.account.name,
                "uploaded_at": datetime.now().isoformat(timespec="seconds")}
     if job["body"]["status"].get("publishAt"):
         receipt["scheduled_for"] = job["body"]["status"]["publishAt"]

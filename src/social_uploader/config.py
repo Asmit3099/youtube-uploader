@@ -78,6 +78,7 @@ class Settings:
     media_root: Path
     secrets_dir: Path
     log_dir: Path
+    upload_log: Path
     accounts_file: Path
     youtube_client_secret: Path
     graph_version: str
@@ -158,6 +159,7 @@ def load_settings(root: Path | None = None, env_file: Path | None = None) -> Set
         media_root=p("UPLOADER_MEDIA_ROOT", "media"),
         secrets_dir=secrets_dir,
         log_dir=p("UPLOADER_LOG_DIR", "logs"),
+        upload_log=p("UPLOADER_UPLOAD_LOG", "upload_log.txt"),
         accounts_file=accounts_file,
         youtube_client_secret=p("YOUTUBE_CLIENT_SECRET_FILE", str(secrets_dir / "youtube" / "client_secret.json")),
         graph_version=version,

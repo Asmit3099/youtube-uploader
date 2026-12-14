@@ -75,6 +75,11 @@ class UploadFlowTest(ProjectCase):
         self.assertEqual([r.item for r in results], ["a1", "limit"])
         pending = [i.name for i in library.items(self.settings, self.settings.resolve("youtube:coach"), "pending")]
         self.assertEqual(pending, ["limit", "z9"])
+        lines = self.settings.upload_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual([ln.split(" | ", 1)[1] for ln in lines], [
+            "YouTube   | Coach TV (youtube:coach) | UPLOADED | a1 | https://youtu.be/a1",
+            "YouTube   | Coach TV (youtube:coach) | FAILED | limit | uploadLimitExceeded",
+        ])
 
     def test_external_folder_is_uploaded_but_not_moved(self):
         d = self.root / "elsewhere" / "vid"
