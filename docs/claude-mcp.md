@@ -14,7 +14,7 @@ The script installs the requirements into `.venv`, checks the server loads, and 
 
 Claude Code (terminal or IDE):
 ```powershell
-claude mcp add youtube-uploader -- D:\Desktop\Projects\youtube-uploader\.venv\Scripts\python.exe D:\Desktop\Projects\youtube-uploader\mcp_server.py
+claude mcp add youtube-uploader -- C:\path\to\youtube-uploader\.venv\Scripts\python.exe C:\path\to\youtube-uploader\mcp_server.py
 ```
 
 Already registered before? Nothing to change: the path is the same. Restart Claude (and close
@@ -35,17 +35,17 @@ other Claude Code sessions) so it loads the new tools.
 | `set_caption` | replaces the Instagram caption, or the YouTube description, of a pending item |
 | `scheduled_posts` | what's scheduled on Instagram and YouTube, and whether background posting is on |
 
-Targets are `platform:account`, e.g. `youtube:coach`, `instagram:rhea`.
+Targets are `platform:account`, e.g. `youtube:cooking`, `instagram:travel`.
 
 ## Examples
 
 - *"What's pending on each account?"*
-- *"Stage D:\clips\ep5.mp4 for instagram:rhea and youtube:coach."*
-- *"Make a carousel for instagram:rhea from D:\pics\1.jpg, 2.jpg and 3.mp4."*
-- *"Post D:\pics\poster.jpg as a story on instagram:coach."*
-- *"Check part-11 on youtube:coach, then upload it."*
-- *"Post everything that's due on instagram:rhea."*
-- *"Schedule part-04 on instagram:coach for tomorrow 6:30 pm, and change 'Subscribe' to 'Follow' in the caption."*
+- *"Stage D:\clips\ep5.mp4 for instagram:travel and youtube:cooking."*
+- *"Make a carousel for instagram:travel from D:\pics\1.jpg, 2.jpg and 3.mp4."*
+- *"Post D:\pics\poster.jpg as a story on instagram:cooking."*
+- *"Check part-11 on youtube:cooking, then upload it."*
+- *"Post everything that's due on instagram:travel."*
+- *"Schedule part-04 on instagram:cooking for tomorrow 6:30 pm, and change 'Subscribe' to 'Follow' in the caption."*
 - *"What's scheduled this week?"*
 
 Claude is asked to confirm with you before `upload_media` and `schedule_post`: uploads are public or

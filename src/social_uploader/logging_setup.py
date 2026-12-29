@@ -29,7 +29,7 @@ def configure(settings: Settings, level: int = logging.INFO) -> None:
 
 
 def _where(account: Account, receipt: dict | None) -> str:
-    """The channel or page, by name: 'Alpha Dating Coach (youtube:coach)', '@someone (instagram:coach)'."""
+    """The channel or page, by name: 'Alpha Dating Cooking (youtube:cooking)', '@someone (instagram:cooking)'."""
     if account.platform == "instagram" and receipt and receipt.get("username"):
         name = f"@{receipt['username']}"
     else:

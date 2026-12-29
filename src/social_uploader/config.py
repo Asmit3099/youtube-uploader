@@ -113,7 +113,7 @@ class Settings:
         raise ConfigError(f"Unknown {platform} account '{name}'. Configured: {', '.join(accounts)}")
 
     def resolve(self, target: str) -> Account:
-        """'youtube', 'youtube:coach', 'instagram:@some_username' -> Account."""
+        """'youtube', 'youtube:cooking', 'instagram:@some_username' -> Account."""
         platform, _, name = target.partition(":")
         return self.account(platform.strip(), name.strip() or None)
 

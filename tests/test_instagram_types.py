@@ -63,7 +63,7 @@ class MediaCase(ProjectCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def item(self, name, files, meta=None, caption=None, target="instagram:rhea"):
+    def item(self, name, files, meta=None, caption=None, target="instagram:travel"):
         d = self.settings.queue_dir(self.settings.resolve(target), "pending") / name
         d.mkdir(parents=True)
         for fname, spec in files.items():
@@ -77,7 +77,7 @@ class MediaCase(ProjectCase):
             (d / "instagram_caption.txt").write_text(caption, encoding="utf-8")
         return d
 
-    def upload(self, target="instagram:rhea"):
+    def upload(self, target="instagram:travel"):
         out = io.StringIO()
         res = service.upload(self.settings, self.settings.resolve(target), reporter=ConsoleReporter(out))
         return res, out.getvalue()
@@ -111,7 +111,7 @@ class TypeDetectionTest(MediaCase):
         d = self.item("s", {"a.mp4": b"0"}, {"instagram": {"type": "story"}}, caption="ignored")
         self.assertEqual(instagram.load_job(d)["caption"], "")
         self.assertIn("stories have no caption", service.check(self.settings, library.find(
-            self.settings, self.settings.resolve("instagram:rhea"), "s")))
+            self.settings, self.settings.resolve("instagram:travel"), "s")))
 
     def test_missing_hosting_is_reported_before_connecting(self):
         storage.token_file(self.settings).unlink()
@@ -147,7 +147,7 @@ class PublishTest(MediaCase):
         self.assertEqual(self.drive.deleted, self.drive.uploads)
         [folder] = self.drive.files.values()
         self.assertEqual(folder["name"], storage.DEFAULT_FOLDER)
-        [done] = library.items(self.settings, self.settings.resolve("instagram:rhea"), "uploaded")
+        [done] = library.items(self.settings, self.settings.resolve("instagram:travel"), "uploaded")
         self.assertEqual(done.receipt["type"], "post")
 
     def test_mixed_carousel(self):
@@ -188,7 +188,7 @@ class PublishTest(MediaCase):
         res, out = self.upload()
         self.assertIn("limit", res[0].error.lower())
         self.assertEqual(self.drive.photos(), {})
-        self.assertEqual(len(library.items(self.settings, self.settings.resolve("instagram:rhea"), "pending")), 1)
+        self.assertEqual(len(library.items(self.settings, self.settings.resolve("instagram:travel"), "pending")), 1)
 
     def test_drive_api_not_enabled_is_explained(self):
         self.drive.fail_create = FakeDriveError(403, "Forbidden", b'{"error": {"errors": [{"reason": "accessNotConfigured"}]}}')
@@ -226,12 +226,12 @@ class PublishTest(MediaCase):
 class StageTest(MediaCase):
     def test_photo_defaults_to_post_and_can_be_story_or_reel(self):
         src = make_image(self.root / "Pic.png", 1080, 1080)
-        rhea, coach = self.settings.resolve("instagram:rhea"), self.settings.resolve("instagram:coach")
-        [p] = library.stage(self.settings, src, [rhea])
+        travel, cooking = self.settings.resolve("instagram:travel"), self.settings.resolve("instagram:cooking")
+        [p] = library.stage(self.settings, src, [travel])
         self.assertEqual(instagram.load_job(p.path)["type"], "post")
-        [s] = library.stage(self.settings, src, [coach], as_type="story")
+        [s] = library.stage(self.settings, src, [cooking], as_type="story")
         self.assertEqual(instagram.load_job(s.path)["type"], "story")
-        [r] = library.stage(self.settings, src, [rhea], as_type="reel", name="as-reel")
+        [r] = library.stage(self.settings, src, [travel], as_type="reel", name="as-reel")
         self.assertTrue((r.path / "reel.mp4").exists())
         self.assertEqual(instagram.load_job(r.path)["type"], "reel")
 
@@ -239,18 +239,18 @@ class StageTest(MediaCase):
         a = make_image(self.root / "z-last.jpg", 1080, 1080)
         b = self.root / "clip.mp4"
         b.write_bytes(b"0")
-        [c] = library.stage(self.settings, [a, b], [self.settings.resolve("instagram:rhea")], name="mix")
+        [c] = library.stage(self.settings, [a, b], [self.settings.resolve("instagram:travel")], name="mix")
         self.assertEqual([f.name for f in instagram.media_files(c.path)], ["01-z-last.jpg", "02-clip.mp4"])
         self.assertEqual(instagram.load_job(c.path)["type"], "carousel")
 
     def test_carousel_rules(self):
         a = make_image(self.root / "a.jpg", 100, 100)
         with self.assertRaises(ConfigError):
-            library.stage(self.settings, [a, a], [self.settings.resolve("youtube:coach")])
+            library.stage(self.settings, [a, a], [self.settings.resolve("youtube:cooking")])
         with self.assertRaises(ConfigError):
-            library.stage(self.settings, [a, a], [self.settings.resolve("instagram:rhea")], as_type="story")
+            library.stage(self.settings, [a, a], [self.settings.resolve("instagram:travel")], as_type="story")
         with self.assertRaises(ConfigError):
-            library.stage(self.settings, a, [self.settings.resolve("instagram:rhea")], as_type="carousel")
+            library.stage(self.settings, a, [self.settings.resolve("instagram:travel")], as_type="carousel")
 
 
 
@@ -297,7 +297,7 @@ class CoverTest(MediaCase):
     def test_reel_without_hosting_posts_with_default_frame(self):
         storage.token_file(self.settings).unlink()
         self.item("r", {"clip.mp4": b"\0" * 500, "thumbnail.jpg": (1280, 720)}, caption="Hi")
-        check = service.check(self.settings, library.find(self.settings, self.settings.resolve("instagram:rhea"), "r"))
+        check = service.check(self.settings, library.find(self.settings, self.settings.resolve("instagram:travel"), "r"))
         self.assertIn("SKIPPED", check)
         res, out = self.upload()
         self.assertTrue(res[0].url, out)
@@ -344,7 +344,7 @@ class CoverTest(MediaCase):
 
     def test_check_describes_the_cover(self):
         self.item("r", {"clip.mp4": b"0", "thumbnail.jpg": (1280, 720)}, caption="x")
-        text = service.check(self.settings, library.find(self.settings, self.settings.resolve("instagram:rhea"), "r"))
+        text = service.check(self.settings, library.find(self.settings, self.settings.resolve("instagram:travel"), "r"))
         self.assertIn("cover:     thumbnail.jpg (1280x720 -> 1080x1920, whole image on a blurred background", text)
 
 

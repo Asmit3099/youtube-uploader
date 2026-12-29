@@ -1,6 +1,6 @@
 """MCP server: lets Claude list, check, stage and upload queue items.
 
-Targets are "platform:account", e.g. youtube:coach or instagram:rhea (platform alone = its default account).
+Targets are "platform:account", e.g. youtube:cooking or instagram:travel (platform alone = its default account).
 Uploads run in the background; poll job_status(job_id).
 """
 
@@ -90,7 +90,7 @@ def _error(e: Exception) -> str:
 
 @mcp.tool()
 def list_accounts(online: bool = False) -> str:
-    """List configured accounts per platform (e.g. youtube:coach, instagram:rhea) with their identity,
+    """List configured accounts per platform (e.g. youtube:cooking, instagram:travel) with their identity,
     login status and how many items are pending / uploaded. online=True also checks each login live."""
     try:
         rows = service.overview(_settings(), online=online)
@@ -126,7 +126,7 @@ def list_media(target: str = "", status: str = "pending") -> str:
 @mcp.tool()
 def check_media(target: str, item: str = "") -> str:
     """Dry run: validate one item (or all pending items when item is empty) for a target such as
-    youtube:coach. Shows title/caption, schedule, cover and AI label. Uploads nothing."""
+    youtube:cooking. Shows title/caption, schedule, cover and AI label. Uploads nothing."""
     try:
         s = _settings()
         account = s.resolve(target)
@@ -151,7 +151,7 @@ def upload_media(target: str, items: list[str] | None = None, all_pending: bool 
     Instagram items are Reels, photo posts, carousels or stories, as check_media shows.
     Uploads are public or scheduled according to each item's metadata: confirm with the user first.
 
-    target: "youtube:coach", "instagram:rhea", ... items: item folder names (or unique prefixes).
+    target: "youtube:cooking", "instagram:travel", ... items: item folder names (or unique prefixes).
     all_pending: upload every pending item instead of naming them.
     force: upload again even if already uploaded. now: Instagram only - ignore publish_at and post now.
     Finished items move from pending/ to uploaded/."""
@@ -205,7 +205,7 @@ def job_status(job_id: str) -> str:
 @mcp.tool()
 def stage_media(source_paths: list[str], targets: list[str], instagram_type: str = "", name: str = "",
                 copy: bool = False) -> str:
-    """Put media into the pending queue of one or more accounts (e.g. targets=["instagram:rhea", "youtube:coach"]).
+    """Put media into the pending queue of one or more accounts (e.g. targets=["instagram:travel", "youtube:cooking"]).
 
     source_paths: absolute Windows paths. One folder, one video or one photo; or several photos/videos,
     which become an Instagram carousel (2-20 files, in the given order).
@@ -238,7 +238,7 @@ def prepare_media(target: str, video_path: str, title: str, description: str = "
                   thumbnail_path: str = "", instagram_type: str = "", name: str = "", move_files: bool = False) -> str:
     """Create a ready-to-upload item in an account's pending queue from a video file plus details.
 
-    target: "youtube:coach", "instagram:rhea", ... video_path / thumbnail_path: absolute paths on this computer.
+    target: "youtube:cooking", "instagram:travel", ... video_path / thumbnail_path: absolute paths on this computer.
     privacy (YouTube): public | unlisted | private. publish_at: ISO time, e.g. 2026-12-15T18:30:00+05:30
     (YouTube: upload it now and YouTube publishes it then; Instagram: posted then automatically, see
     schedule_post). instagram_caption: caption for Instagram (default: description).
@@ -321,7 +321,7 @@ def _background_note(s) -> str:
 def schedule_post(target: str, item: str, publish_at: str, instagram_caption: str = "") -> str:
     """Schedule a pending item (or change its time). Confirm the time, account and caption with the user first.
 
-    target: "instagram:coach", "youtube:coach", ... item: item name or unique prefix (see list_media).
+    target: "instagram:cooking", "youtube:cooking", ... item: item name or unique prefix (see list_media).
     publish_at: e.g. "2026-12-15T18:30:00+05:30" or "2026-12-15 18:30" (no timezone = this PC's time);
     "" removes the schedule (the item then waits for a manual upload).
     Instagram: posted automatically at that time (uploaded ~10 minutes early, goes live on the minute).

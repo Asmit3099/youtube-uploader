@@ -50,7 +50,7 @@ def main(argv=None) -> int:
         settings = load_settings()
         configure(settings)
         if not args.folder:
-            print("Give a video folder, e.g.:  python youtube_upload.py media/youtube/coach/pending/part-11\n"
+            print("Give a video folder, e.g.:  python youtube_upload.py media/youtube/cooking/pending/part-11\n"
                   "Or use the menu:  uploader.bat")
             return 2
         root = Path(args.folder).expanduser()

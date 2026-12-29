@@ -13,8 +13,8 @@
     uploader doctor [--online]                check configuration, secrets and folders
     uploader init                             create the queue folders
 
-TARGET is a platform and account: youtube:coach, instagram:rhea (or just youtube for the default).
-ITEM is a folder name in the queue, or a unique start of it (part-11, seduction-03).
+TARGET is a platform and account: youtube:cooking, instagram:travel (or just youtube for the default).
+ITEM is a folder name in the queue, or a unique start of it (part-11, intro-03).
 """
 
 from __future__ import annotations
@@ -253,7 +253,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_accounts)
 
     s = sub.add_parser("list", help="list queue items")
-    s.add_argument("target", nargs="?", help="youtube, instagram, youtube:coach, instagram:rhea ... (default: all)")
+    s.add_argument("target", nargs="?", help="youtube, instagram, youtube:cooking, instagram:travel ... (default: all)")
     s.add_argument("--status", choices=["pending", "uploaded", "all"], default="pending")
     s.set_defaults(func=cmd_list)
 

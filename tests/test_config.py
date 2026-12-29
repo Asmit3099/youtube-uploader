@@ -34,15 +34,15 @@ class DotenvTest(ProjectCase):
 class AccountsTest(ProjectCase):
     def test_resolve_targets(self):
         s = self.settings
-        self.assertEqual(s.resolve("youtube").key, "youtube:coach")          # default
-        self.assertEqual(s.resolve("instagram:coach").key, "instagram:coach")
-        self.assertEqual(s.resolve("instagram:@RHEA_IG").key, "instagram:rhea")  # by username
+        self.assertEqual(s.resolve("youtube").key, "youtube:cooking")          # default
+        self.assertEqual(s.resolve("instagram:cooking").key, "instagram:cooking")
+        self.assertEqual(s.resolve("instagram:@TRAVEL_IG").key, "instagram:travel")  # by username
         self.assertEqual(s.resolve("youtube:second").label, "Second")
 
     def test_unknown_account_lists_configured(self):
         with self.assertRaises(ConfigError) as e:
             self.settings.resolve("instagram:nobody")
-        self.assertIn("rhea", str(e.exception))
+        self.assertIn("travel", str(e.exception))
 
     def test_unknown_platform(self):
         with self.assertRaises(ConfigError):
@@ -65,7 +65,7 @@ class AccountsTest(ProjectCase):
     def test_validation(self):
         for bad in ('[instagram.x]\nusername = "a"\n',                     # no token_env
                     '[youtube."Bad Name"]\n',                               # invalid name
-                    '[defaults]\nyoutube = "ghost"\n[youtube.coach]\n',     # default not configured
+                    '[defaults]\nyoutube = "ghost"\n[youtube.cooking]\n',     # default not configured
                     '[youtube\n'):                                          # TOML syntax
             with self.assertRaises(ConfigError, msg=bad):
                 self._load(bad)

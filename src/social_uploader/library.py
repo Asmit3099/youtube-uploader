@@ -105,7 +105,7 @@ def items(settings: Settings, account: Account, status: str | None = None) -> li
 
 
 def find(settings: Settings, account: Account, name: str, status: str | None = "pending") -> MediaItem:
-    """Find an item by exact folder name, else by a unique prefix (e.g. 'part-11' or 'seduction-03')."""
+    """Find an item by exact folder name, else by a unique prefix (e.g. 'part-11' or 'intro-03')."""
     pool = items(settings, account, status)
     exact = [i for i in pool if i.name.lower() == name.lower()]
     if exact:
@@ -213,7 +213,7 @@ def stage(settings: Settings, sources: Path | str | list, accounts: list[Account
         if not s.exists():
             raise ConfigError(f"Not found: {s}")
     if not accounts:
-        raise ConfigError("Say which account(s) to stage for, e.g. instagram:rhea")
+        raise ConfigError("Say which account(s) to stage for, e.g. instagram:travel")
     if as_type and as_type not in INSTAGRAM_TYPES:
         raise ConfigError(f"--as must be one of {', '.join(INSTAGRAM_TYPES)}")
     multi = len(srcs) > 1

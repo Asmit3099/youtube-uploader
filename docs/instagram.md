@@ -41,7 +41,7 @@ INSTAGRAM_TOKEN_MAIN=EAA...
 ```
 ```toml
 # config/accounts.toml
-[instagram.rhea]
+[instagram.travel]
 username = "your_instagram_username"
 token_env = "INSTAGRAM_TOKEN_MAIN"
 ```
@@ -104,19 +104,19 @@ Advanced (`.env`): `GOOGLE_DRIVE_FOLDER` (folder name), `GOOGLE_DRIVE_TOKEN_FILE
 ## Posting
 
 ```powershell
-uploader.bat stage D:\clips\ep5.mp4 --to instagram:rhea                     # Reel
-uploader.bat stage D:\pics\sunset.png --to instagram:rhea                   # photo post
-uploader.bat stage D:\pics\1.jpg D:\pics\2.jpg D:\clips\3.mp4 --to instagram:rhea --name trip   # carousel
-uploader.bat stage D:\pics\poster.jpg --to instagram:coach --as story       # story
-uploader.bat stage D:\pics\quote.png --to instagram:rhea --as reel          # photo as a 6-second Reel
+uploader.bat stage D:\clips\ep5.mp4 --to instagram:travel                     # Reel
+uploader.bat stage D:\pics\sunset.png --to instagram:travel                   # photo post
+uploader.bat stage D:\pics\1.jpg D:\pics\2.jpg D:\clips\3.mp4 --to instagram:travel --name trip   # carousel
+uploader.bat stage D:\pics\poster.jpg --to instagram:cooking --as story       # story
+uploader.bat stage D:\pics\quote.png --to instagram:travel --as reel          # photo as a 6-second Reel
 
-uploader.bat check instagram:rhea trip        # dry run: type, files, sizes, caption
-uploader.bat upload instagram:rhea trip       # publish (asks first)
-uploader.bat upload instagram:rhea --all      # everything pending that's due
+uploader.bat check instagram:travel trip        # dry run: type, files, sizes, caption
+uploader.bat upload instagram:travel trip       # publish (asks first)
+uploader.bat upload instagram:travel --all      # everything pending that's due
 ```
 
 Or use the menu (`uploader.bat` → *Stage a file or folder*), or ask Claude:
-*"Make a carousel for instagram:rhea from these three files"* or *"Post this as a story on instagram:coach"*.
+*"Make a carousel for instagram:travel from these three files"* or *"Post this as a story on instagram:cooking"*.
 
 - **When:** the API can't schedule, so the uploader does it from this PC (see
   [Scheduled posts](#scheduled-posts)). Without a `publish_at` an item goes live as soon as you

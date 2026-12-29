@@ -3,20 +3,20 @@
 # Account names (the part after "youtube." / "instagram.") are your own short labels:
 # lower-case letters, digits, "-" and "_". They name the queue folders:
 #     media/<platform>/<account>/pending/    media/<platform>/<account>/uploaded/
-# and the targets you use on the command line:  uploader upload instagram:rhea --all
+# and the targets you use on the command line:  uploader upload instagram:travel --all
 #
 # Set enabled = false to hide an account without deleting it.
 
 [defaults]                  # used when a target names only the platform ("youtube")
-youtube = "coach"
-instagram = "rhea"
+youtube = "cooking"
+instagram = "travel"
 
 # ---------------------------------------------------------------- YouTube
 # One block per channel. Log in once per channel:  uploader login youtube:<account>
-[youtube.coach]
-label = "Coach"
-channel = "Coach channel"                         # free text, shown in listings
-token_file = "secrets/youtube/coach.token.json"   # created by `uploader login`
+[youtube.cooking]
+label = "Cooking"
+channel = "Cooking channel"                         # free text, shown in listings
+token_file = "secrets/youtube/cooking.token.json"   # created by `uploader login`
 
 # [youtube.second]
 # label = "Second channel"
@@ -25,12 +25,12 @@ token_file = "secrets/youtube/coach.token.json"   # created by `uploader login`
 # ---------------------------------------------------------------- Instagram
 # username: the Instagram username (without @).
 # token_env: the .env variable holding a token that can reach that account.
-[instagram.rhea]
-label = "Rhea"
+[instagram.travel]
+label = "Travel"
 username = "your_instagram_username"
 token_env = "INSTAGRAM_TOKEN_MAIN"
 
-[instagram.coach]
-label = "Coach"
+[instagram.cooking]
+label = "Cooking"
 username = "your_other_instagram_username"
 token_env = "INSTAGRAM_TOKEN_MAIN"

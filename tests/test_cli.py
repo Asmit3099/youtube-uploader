@@ -22,28 +22,28 @@ class CliTest(ProjectCase):
         return code, out.getvalue()
 
     def test_accounts_table(self):
-        self.make_item("instagram:coach", "x", caption="c")
+        self.make_item("instagram:cooking", "x", caption="c")
         code, out = self.run_cli("accounts")
         self.assertEqual(code, 0)
-        self.assertRegex(out, r"instagram:coach\s+1\s+0\s+@coach_ig")
-        self.assertIn("youtube:coach", out)
+        self.assertRegex(out, r"instagram:cooking\s+1\s+0\s+@cooking_ig")
+        self.assertIn("youtube:cooking", out)
 
     def test_list_and_check(self):
-        self.make_item("youtube:coach", "part-11", {"title": "Eleven"})
+        self.make_item("youtube:cooking", "part-11", {"title": "Eleven"})
         code, out = self.run_cli("list", "youtube")
         self.assertIn("part-11", out)
-        code, out = self.run_cli("check", "youtube:coach", "part-1")
+        code, out = self.run_cli("check", "youtube:cooking", "part-1")
         self.assertEqual(code, 0)
         self.assertIn("title:     Eleven", out)
 
     def test_upload_requires_items_or_all(self):
-        code, out = self.run_cli("upload", "youtube:coach")
+        code, out = self.run_cli("upload", "youtube:cooking")
         self.assertEqual(code, 2)
 
     def test_upload_without_terminal_needs_yes(self):
-        self.make_item("youtube:coach", "v")
+        self.make_item("youtube:cooking", "v")
         with mock.patch("social_uploader.service.upload_items") as up:
-            code, out = self.run_cli("upload", "youtube:coach", "--all")
+            code, out = self.run_cli("upload", "youtube:cooking", "--all")
         self.assertEqual(code, 1)
         self.assertIn("-y", out)
         up.assert_not_called()
@@ -51,9 +51,9 @@ class CliTest(ProjectCase):
     def test_stage_command(self):
         f = self.root / "clip.mp4"
         f.write_bytes(b"0")
-        code, out = self.run_cli("stage", str(f), "--to", "instagram:rhea", "--to", "youtube")
+        code, out = self.run_cli("stage", str(f), "--to", "instagram:travel", "--to", "youtube")
         self.assertEqual(code, 0)
-        self.assertEqual(len(library.items(self.settings, self.settings.resolve("youtube:coach"))), 1)
+        self.assertEqual(len(library.items(self.settings, self.settings.resolve("youtube:cooking"))), 1)
 
     def test_config_error_exit_code(self):
         code, out = self.run_cli("list", "tiktok:x")

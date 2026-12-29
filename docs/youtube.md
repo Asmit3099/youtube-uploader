@@ -21,35 +21,35 @@ Go to https://www.youtube.com/verify and verify with your phone. Without this, t
 
 The thumbnail is set once YouTube has finished processing the video (a minute or two for a Short):
 YouTube only applies a Short's custom thumbnail after that, so the upload waits for it. To set it again
-on a video already uploaded:  `uploader thumbnail youtube:coach <item>`
+on a video already uploaded:  `uploader thumbnail youtube:cooking <item>`
 
 ## 4. Log in each channel
 Add the channel to `config/accounts.toml`:
 ```toml
-[youtube.coach]
+[youtube.cooking]
 channel = "My channel"
 ```
-then run `uploader.bat login youtube:coach`. Your browser opens; log in with the Google account that
-owns the channel. The token is saved to `secrets/youtube/coach.token.json` and renewed automatically.
+then run `uploader.bat login youtube:cooking`. Your browser opens; log in with the Google account that
+owns the channel. The token is saved to `secrets/youtube/cooking.token.json` and renewed automatically.
 More channels: another `[youtube.<name>]` block and another `login`; the same `client_secret.json` works.
 
 ## 5. Queue and upload
 ```
-media/youtube/coach/pending/
+media/youtube/cooking/pending/
   my-first-video/
     video.mp4
     thumbnail.jpg
     metadata.json      ← copy metadata.example.json and edit
     description.txt    ← optional (easier for long descriptions)
 ```
-Create such a folder by hand, or `uploader.bat stage <folder or video> --to youtube:coach`.
+Create such a folder by hand, or `uploader.bat stage <folder or video> --to youtube:cooking`.
 
 ```powershell
-uploader.bat check youtube:coach my-first-video     # dry run
-uploader.bat upload youtube:coach my-first-video    # upload (asks first)
-uploader.bat upload youtube:coach --all             # every pending item
+uploader.bat check youtube:cooking my-first-video     # dry run
+uploader.bat upload youtube:cooking my-first-video    # upload (asks first)
+uploader.bat upload youtube:cooking --all             # every pending item
 ```
-Or double-click `uploader.bat` for the menu. Uploaded items move to `media/youtube/coach/uploaded/`
+Or double-click `uploader.bat` for the menu. Uploaded items move to `media/youtube/cooking/uploaded/`
 with `uploaded.json` (video id and link).
 
 The older `python youtube_upload.py <folder> [--all] [--dry-run] [--force]` still works; it picks

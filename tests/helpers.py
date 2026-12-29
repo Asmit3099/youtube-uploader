@@ -22,22 +22,22 @@ IGLOGIN = "IGAAsolo-TEST-SECRET"
 
 ACCOUNTS_TOML = """
 [defaults]
-youtube = "coach"
-instagram = "rhea"
+youtube = "cooking"
+instagram = "travel"
 
-[youtube.coach]
-channel = "Coach TV"
-token_file = "secrets/youtube/coach.token.json"
+[youtube.cooking]
+channel = "Cooking TV"
+token_file = "secrets/youtube/cooking.token.json"
 
 [youtube.second]
 label = "Second"
 
-[instagram.rhea]
-username = "rhea_ig"
+[instagram.travel]
+username = "travel_ig"
 token_env = "INSTAGRAM_TOKEN_MAIN"
 
-[instagram.coach]
-username = "coach_ig"
+[instagram.cooking]
+username = "cooking_ig"
 token_env = "INSTAGRAM_TOKEN_MAIN"
 
 [instagram.solo]
@@ -116,9 +116,9 @@ class FakeGraph:
                     if tok != UNIFIED:
                         return self.send(400, {"error": {"message": "nonexisting field", "code": 100}})
                     if q.get("after") == "p2":
-                        return self.send(200, {"data": [{"id": "C1", "username": "coach_ig"}]})
+                        return self.send(200, {"data": [{"id": "C1", "username": "cooking_ig"}]})
                     nxt = f"{fake.base}/fb/v27.0/me/assigned_instagram_accounts?after=p2&access_token={tok}"
-                    return self.send(200, {"data": [{"id": "R1", "username": "rhea_ig"}], "paging": {"next": nxt}})
+                    return self.send(200, {"data": [{"id": "R1", "username": "travel_ig"}], "paging": {"next": nxt}})
                 if path == "/fb/v27.0/me/accounts":
                     return self.send(200, {"data": []})
                 if path.endswith("/content_publishing_limit"):

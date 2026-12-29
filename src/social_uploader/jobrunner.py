@@ -4,7 +4,7 @@ A Claude chat's MCP server can run for days. Uploading in a fresh process means 
 code on disk now, not the code the server loaded when it started (which, for example, predates the
 upload_log.txt history). Progress goes to stdout as JSON lines: {"kind": "log"|"progress"|"result", ...}.
 
-    python -m social_uploader.jobrunner '{"target": "instagram:coach", "items": ["part-04"], "force": false, "now": false}'
+    python -m social_uploader.jobrunner '{"target": "instagram:cooking", "items": ["part-04"], "force": false, "now": false}'
 """
 
 from __future__ import annotations

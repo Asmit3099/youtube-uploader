@@ -33,20 +33,20 @@ Relative paths are relative to the project folder. Media can live elsewhere, e.g
 
 ```toml
 [defaults]                       # account used when a target names only the platform
-youtube = "coach"
-instagram = "rhea"
+youtube = "cooking"
+instagram = "travel"
 
-[youtube.coach]                  # target youtube:coach  →  media/youtube/coach/
-label = "Coach"
+[youtube.cooking]                  # target youtube:cooking  →  media/youtube/cooking/
+label = "Cooking"
 channel = "My channel"   # shown in listings
-token_file = "secrets/youtube/coach.token.json"   # optional; this is the default
+token_file = "secrets/youtube/cooking.token.json"   # optional; this is the default
 
-[instagram.rhea]                 # target instagram:rhea  →  media/instagram/rhea/
+[instagram.travel]                 # target instagram:travel  →  media/instagram/travel/
 username = "your_instagram_username"
 token_env = "INSTAGRAM_TOKEN_MAIN"   # the .env variable with a token that reaches this account
 
-[instagram.coach]
-username = "the_coach_username"
+[instagram.cooking]
+username = "the_cooking_username"
 token_env = "INSTAGRAM_TOKEN_MAIN"   # one Unified-login token can serve several accounts
 ```
 
